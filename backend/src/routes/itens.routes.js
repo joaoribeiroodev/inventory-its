@@ -9,18 +9,21 @@ router.use(autenticar);
 router.get('/sync', itens.sync);
 router.get('/exportar/xlsx', itens.exportarXlsx);
 router.get('/', itens.listar);
-router.get('/codigo/:codigo', itens.buscarPorCodigo);
 router.get('/:id', itens.buscarPorId);
 router.get('/:id/eventos', itens.listarHistorico);
-router.get('/:id/csv', itens.exportarCsv);
 
-router.post('/', autorizar('admin', 'cadastrador'), itens.criar);
-router.put('/:id', autorizar('admin', 'cadastrador'), itens.atualizar);
+// Cadastro/edição/movimentação: todo papel operacional pode, dentro
+// do escopo de departamento que já é checado no controller — não
+// faz sentido travar por papel aqui e de novo por departamento lá.
+router.post('/', autorizar('admin', 'gerencia', 'supervisor', 'encarregado', 'operador'), itens.criar);
+router.put('/:id', autorizar('admin', 'gerencia', 'supervisor', 'encarregado', 'operador'), itens.atualizar);
 router.post('/:id/movimentar', itens.registrarMovimentacao);
-// Exclusão é restrita a admin — ação destrutiva e irreversível
-// (apaga também o histórico de movimentação do item, em cascata).
-router.delete('/:id', autorizar('admin'), itens.excluir);
-// Exclusão em lote (seleção múltipla na lista) — mesma restrição.
-router.post('/excluir-lote', autorizar('admin'), itens.excluirVarios);
+
+// Exclusão é restrita a admin/gerência — ação destrutiva e
+// irreversível (apaga também o histórico de movimentação do item,
+// em cascata). Encarregado/supervisor fazem o inventário, não
+// apagam cadastro.
+router.delete('/:id', autorizar('admin', 'gerencia'), itens.excluir);
+router.post('/excluir-lote', autorizar('admin', 'gerencia'), itens.excluirVarios);
 
 module.exports = router;

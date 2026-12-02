@@ -3,22 +3,59 @@ const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
+const { ROTULOS_TERMINAL } = require('../utils/terminal');
 
 // Todas as rotas deste controller são restritas a admin
 // (ver middleware autorizar('admin') nas rotas)
 
-const PAPEIS_VALIDOS = ['admin', 'cadastrador', 'operador'];
+// Reformulação 02/12/2026 — hierarquia de 5 papéis (ver
+// schema.prisma/proposta de reformulação pro detalhe de cada um):
+//   admin       -> controla todo o sistema
+//   gerencia    -> acesso privilegiado cross-departamento
+//   supervisor  -> um ou mais departamentos
+//   encarregado -> um ou mais departamentos, um pouco mais limitado
+//   operador    -> um ou mais departamentos, só operacional
+const PAPEIS_VALIDOS = ['admin', 'gerencia', 'supervisor', 'encarregado', 'operador'];
+const TERMINAIS_VALIDOS = Object.keys(ROTULOS_TERMINAL);
+// Papéis que precisam de pelo menos um departamento atribuído —
+// admin/gerência têm visão global só pelo papel (ver
+// usuarios_departamentos no schema: eles não ganham linha lá).
+const PAPEIS_COM_DEPARTAMENTO = ['supervisor', 'encarregado', 'operador'];
+
+function paraResposta(usuario) {
+    return {
+        id: usuario.id,
+        nome: usuario.nome,
+        usuario: usuario.usuario,
+        email: usuario.email,
+        papel: usuario.papel,
+        terminal: usuario.terminal,
+        ativo: usuario.ativo,
+        criadoEm: usuario.criadoEm,
+        departamentos: (usuario.departamentos ?? []).map((ud) => ud.departamento ?? ud),
+    };
+}
 
 const listar = asyncHandler(async (req, res) => {
     const usuarios = await prisma.usuario.findMany({
-        select: { id: true, nome: true, usuario: true, email: true, papel: true, ativo: true, criadoEm: true },
+        select: {
+            id: true,
+            nome: true,
+            usuario: true,
+            email: true,
+            papel: true,
+            terminal: true,
+            ativo: true,
+            criadoEm: true,
+            departamentos: { include: { departamento: true } },
+        },
         orderBy: { nome: 'asc' },
     });
-    res.json(usuarios);
+    res.json(usuarios.map((u) => paraResposta({ ...u, departamentos: u.departamentos.map((d) => d.departamento) })));
 });
 
 const criar = asyncHandler(async (req, res) => {
-    const { nome, usuario: nomeDeUsuario, email, senha, papel } = req.body;
+    const { nome, usuario: nomeDeUsuario, email, senha, papel, terminal, departamentoIds } = req.body;
 
     if (!nome || !nomeDeUsuario || !email || !senha) {
         return res.status(400).json({ erro: 'Nome, usuário, email e senha são obrigatórios' });
@@ -29,14 +66,34 @@ const criar = asyncHandler(async (req, res) => {
     if (papel !== undefined && !PAPEIS_VALIDOS.includes(papel)) {
         return res.status(400).json({ erro: 'Papel inválido' });
     }
+    if (!terminal || !TERMINAIS_VALIDOS.includes(terminal)) {
+        return res.status(400).json({ erro: 'Terminal é obrigatório' });
+    }
+
+    const papelFinal = papel ?? 'operador';
+    const idsDepartamentos = Array.isArray(departamentoIds) ? departamentoIds.map((id) => parseId(id, 'departamentoId')) : [];
+
+    if (PAPEIS_COM_DEPARTAMENTO.includes(papelFinal) && idsDepartamentos.length === 0) {
+        return res.status(400).json({ erro: 'Esse papel precisa de pelo menos um departamento' });
+    }
 
     const senhaHash = await bcrypt.hash(senha, 10);
 
     let usuario;
     try {
         usuario = await prisma.usuario.create({
-            data: { nome, usuario: nomeDeUsuario.trim(), email, senhaHash, papel: papel ?? 'operador' },
-            select: { id: true, nome: true, usuario: true, email: true, papel: true, ativo: true },
+            data: {
+                nome,
+                usuario: nomeDeUsuario.trim(),
+                email,
+                senhaHash,
+                papel: papelFinal,
+                terminal,
+                departamentos: {
+                    create: idsDepartamentos.map((departamentoId) => ({ departamentoId })),
+                },
+            },
+            include: { departamentos: { include: { departamento: true } } },
         });
     } catch (err) {
         // P2002 = violação de unique (email OU usuario já cadastrado) —
@@ -69,18 +126,34 @@ const criar = asyncHandler(async (req, res) => {
         rota: 'POST /usuarios',
     });
 
-    res.status(201).json(usuario);
+    res.status(201).json(paraResposta({ ...usuario, departamentos: usuario.departamentos.map((d) => d.departamento) }));
 });
 
 const atualizar = asyncHandler(async (req, res) => {
-    const { nome, usuario: nomeDeUsuario, papel, ativo, senha } = req.body;
+    const { nome, usuario: nomeDeUsuario, papel, terminal, ativo, senha, departamentoIds } = req.body;
     const alvoId = parseId(req.params.id);
 
     if (papel !== undefined && !PAPEIS_VALIDOS.includes(papel)) {
         return res.status(400).json({ erro: 'Papel inválido' });
     }
+    if (terminal !== undefined && !TERMINAIS_VALIDOS.includes(terminal)) {
+        return res.status(400).json({ erro: 'Terminal inválido' });
+    }
     if (senha && senha.length < 6) {
         return res.status(400).json({ erro: 'A senha precisa ter pelo menos 6 caracteres' });
+    }
+
+    const papelFinal = papel; // undefined = não está mudando
+    const idsDepartamentos = Array.isArray(departamentoIds)
+        ? departamentoIds.map((id) => parseId(id, 'departamentoId'))
+        : undefined;
+
+    if (
+        papelFinal !== undefined &&
+        PAPEIS_COM_DEPARTAMENTO.includes(papelFinal) &&
+        (idsDepartamentos ? idsDepartamentos.length === 0 : false)
+    ) {
+        return res.status(400).json({ erro: 'Esse papel precisa de pelo menos um departamento' });
     }
 
     // Trava de segurança: impede desativar ou rebaixar o ÚLTIMO admin
@@ -107,6 +180,7 @@ const atualizar = asyncHandler(async (req, res) => {
         ...(nome !== undefined ? { nome } : {}),
         ...(nomeDeUsuario !== undefined ? { usuario: nomeDeUsuario.trim() || null } : {}),
         ...(papel !== undefined ? { papel } : {}),
+        ...(terminal !== undefined ? { terminal } : {}),
         ...(ativo !== undefined ? { ativo } : {}),
     };
 
@@ -116,10 +190,23 @@ const atualizar = asyncHandler(async (req, res) => {
 
     let usuario;
     try {
-        usuario = await prisma.usuario.update({
-            where: { id: alvoId },
-            data: dados,
-            select: { id: true, nome: true, usuario: true, email: true, papel: true, ativo: true },
+        usuario = await prisma.$transaction(async (tx) => {
+            if (idsDepartamentos !== undefined) {
+                // Substitui o conjunto inteiro — mais simples e seguro
+                // do que tentar diff incremental, e o volume por usuário
+                // é sempre pequeno (alguns departamentos, no máximo).
+                await tx.usuarioDepartamento.deleteMany({ where: { usuarioId: alvoId } });
+                if (idsDepartamentos.length > 0) {
+                    await tx.usuarioDepartamento.createMany({
+                        data: idsDepartamentos.map((departamentoId) => ({ usuarioId: alvoId, departamentoId })),
+                    });
+                }
+            }
+            return tx.usuario.update({
+                where: { id: alvoId },
+                data: dados,
+                include: { departamentos: { include: { departamento: true } } },
+            });
         });
     } catch (err) {
         if (err.code === 'P2002') {
@@ -147,7 +234,7 @@ const atualizar = asyncHandler(async (req, res) => {
         rota: `PUT /usuarios/${req.params.id}`,
     });
 
-    res.json(usuario);
+    res.json(paraResposta({ ...usuario, departamentos: usuario.departamentos.map((d) => d.departamento) }));
 });
 
 module.exports = { listar, criar, atualizar };

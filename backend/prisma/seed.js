@@ -32,8 +32,15 @@ async function main() {
 
     const senhaHash = await bcrypt.hash(senha, 10);
 
+    // Usuario.terminal é obrigatório (ver schema.prisma) mas, pra um
+    // admin (TI, visão global), é só um dado informativo de onde a
+    // pessoa trabalha fisicamente — não limita nada do que ele acessa.
+    // "sao_joaquim" como default só porque o enum Terminal exige um
+    // valor; pode ser trocado depois pela tela de usuários.
+    const terminal = process.env.SEED_ADMIN_TERMINAL || 'sao_joaquim';
+
     await prisma.usuario.create({
-        data: { nome, usuario, email, senhaHash, papel: 'admin' },
+        data: { nome, usuario, email, senhaHash, papel: 'admin', terminal },
     });
 
     console.log(`Admin criado: usuário "${usuario}" (email: ${email}) / senha: ${senha}`);

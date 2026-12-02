@@ -75,6 +75,7 @@ services:
       SEED_ADMIN_USUARIO: ${SEED_ADMIN_USUARIO}
       SEED_ADMIN_SENHA: ${SEED_ADMIN_SENHA}
       SEED_ADMIN_NOME: ${SEED_ADMIN_NOME}
+      SEED_ADMIN_TERMINAL: ${SEED_ADMIN_TERMINAL:-sao_joaquim}
       # CORS_ORIGINS (opcional): lista de origens separadas por vírgula
       # que podem chamar a API (ver backend/src/app.js). Deixar vazio
       # mantém o comportamento permissivo de hoje — razoável aqui

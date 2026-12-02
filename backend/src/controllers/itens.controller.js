@@ -3,9 +3,18 @@ const ExcelJS = require('exceljs');
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
-const { proximoNumeroDisponivel } = require('../utils/codigoGerado');
 const { registrarEvento } = require('../utils/logger');
-const { nomeCompletoSetor, ROTULOS_TERMINAL } = require('../utils/terminal');
+const { filtroDepartamento, podeOperarDepartamento } = require('../utils/escopoAcesso');
+
+// Reformulação 02/12/2026 (ver backend/prisma/schema.prisma):
+//  - "codigo"/"numeroEtiqueta"/"patrimonioDuplicado"/"etiquetaImpressa"
+//    (bipagem de etiqueta de patrimônio) foram REMOVIDOS. A
+//    confirmação de que um item é o item certo agora é por FOTO
+//    (ver model Foto) — a infraestrutura de upload/serving dela é
+//    tratada à parte, junto do Modo Auditoria de Departamento.
+//  - "setorAtualId" virou "departamentoId" (controle de acesso) +
+//    "localizacaoFisica" (texto livre, só descritivo — não trava
+//    mais o cadastro a uma lista fechada de setores).
 
 const ROTULOS_SITUACAO = {
     bom: 'Bom',
@@ -14,46 +23,40 @@ const ROTULOS_SITUACAO = {
 const SITUACOES_VALIDAS = Object.keys(ROTULOS_SITUACAO);
 
 // Monta o "where" da listagem/exportação a partir dos filtros da
-// query string. Usado tanto em listar() quanto em exportarXlsx() pra
-// manter os dois sempre em sincronia.
-//
-// Dois ajustes importantes aqui (a busca estava "quebrada" antes
-// disso):
-//  - `mode: 'insensitive'` em todo campo de texto: sem isso, o
-//    Postgres compara "contains" com diferença entre maiúsculas e
-//    minúsculas (ex. buscar "notebook" não achava "Notebook Dell").
-//  - busca também olha numeroEtiqueta, não só codigo — necessário
-//    agora que muitos itens ficam com codigo = null até a etiqueta
-//    ser impressa (ver codigoGerado.js), mas já têm numeroEtiqueta
-//    física lida/importada.
-function construirFiltro({ setorId, terminal, situacao, busca }) {
+// query string, JÁ combinado com o escopo de departamento do
+// usuário autenticado (admin/gerência: todos; demais: só os
+// departamentos a que têm acesso — ver escopoAcesso.js). Isso
+// garante que a visão por departamento vale tanto pro painel quanto
+// pra exportação, e nunca depende de o front-end "esquecer" de
+// mandar um filtro.
+function construirFiltro(usuario, { departamentoId, situacao, busca }) {
     const buscaLimpa = busca?.trim();
 
+    const escopo = filtroDepartamento(usuario);
+    const filtroExplicito = departamentoId ? { departamentoId: BigInt(departamentoId) } : {};
+
     return {
-        ...(setorId ? { setorAtualId: BigInt(setorId) } : {}),
-        // Filtro por terminal sem setor específico — útil pra ver
-        // "tudo do São Joaquim", por exemplo, sem escolher um
-        // departamento. Ignorado se "setorId" já foi informado (mais
-        // específico).
-        ...(terminal && !setorId ? { setorAtual: { terminal } } : {}),
+        ...escopo,
+        ...filtroExplicito,
         ...(situacao ? { situacaoAtual: situacao } : {}),
         ...(buscaLimpa
             ? {
                   OR: [
-                      { codigo: { contains: buscaLimpa, mode: 'insensitive' } },
                       { descricao: { contains: buscaLimpa, mode: 'insensitive' } },
-                      { numeroEtiqueta: { contains: buscaLimpa, mode: 'insensitive' } },
+                      { categoria: { contains: buscaLimpa, mode: 'insensitive' } },
+                      { localizacaoFisica: { contains: buscaLimpa, mode: 'insensitive' } },
                   ],
               }
             : {}),
     };
 }
 
-// GET /itens — listagem completa (painel web), com filtros simples.
+// GET /itens — listagem completa (painel web), com filtros simples
+// e escopo de departamento aplicado automaticamente.
 const listar = asyncHandler(async (req, res) => {
     const itens = await prisma.item.findMany({
-        where: construirFiltro(req.query),
-        include: { setorAtual: true },
+        where: construirFiltro(req.usuario, req.query),
+        include: { departamento: true, fotos: true },
         orderBy: { criadoEm: 'desc' },
     });
 
@@ -61,11 +64,11 @@ const listar = asyncHandler(async (req, res) => {
 });
 
 // GET /itens/exportar/xlsx — relatório da lista de itens em planilha
-// formatada (mesmos filtros da listagem do painel).
+// formatada (mesmos filtros e escopo da listagem do painel).
 const exportarXlsx = asyncHandler(async (req, res) => {
     const itens = await prisma.item.findMany({
-        where: construirFiltro(req.query),
-        include: { setorAtual: true },
+        where: construirFiltro(req.usuario, req.query),
+        include: { departamento: true },
         orderBy: { criadoEm: 'desc' },
     });
 
@@ -78,27 +81,23 @@ const exportarXlsx = asyncHandler(async (req, res) => {
     });
 
     planilha.columns = [
-        { header: 'Código', key: 'codigo', width: 16 },
         { header: 'Descrição', key: 'descricao', width: 40 },
         { header: 'Categoria', key: 'categoria', width: 20 },
-        { header: 'Terminal', key: 'terminal', width: 18 },
-        { header: 'Setor atual', key: 'setor', width: 24 },
+        { header: 'Departamento', key: 'departamento', width: 24 },
+        { header: 'Localização física', key: 'localizacao', width: 28 },
         { header: 'Observações', key: 'observacoes', width: 30 },
         { header: 'Situação', key: 'situacao', width: 18 },
-        { header: 'Etiqueta', key: 'etiqueta', width: 14 },
         { header: 'Cadastrado em', key: 'criadoEm', width: 20 },
     ];
 
     itens.forEach((item) => {
         planilha.addRow({
-            codigo: item.codigo,
             descricao: item.descricao,
             categoria: item.categoria ?? '',
-            terminal: ROTULOS_TERMINAL[item.setorAtual?.terminal] ?? '',
-            setor: item.setorAtual?.nome ?? '',
+            departamento: item.departamento?.nome ?? '',
+            localizacao: item.localizacaoFisica ?? '',
             observacoes: item.observacoes ?? '',
             situacao: ROTULOS_SITUACAO[item.situacaoAtual] ?? item.situacaoAtual,
-            etiqueta: item.etiquetaImpressa ? 'Impressa' : 'Pendente',
             criadoEm: item.criadoEm,
         });
     });
@@ -147,123 +146,73 @@ const exportarXlsx = asyncHandler(async (req, res) => {
 });
 
 // GET /itens/sync — lista enxuta para o cache local do app
-// (só os campos que o app precisa para funcionar offline —
-// ver decisão de arquitetura: sem histórico, sem dados extras)
+// (só os campos que o app precisa para funcionar offline), já
+// restrita ao escopo de departamento do usuário — o app nunca
+// baixa pro cache local itens de departamento que a pessoa não
+// tem acesso.
 const sync = asyncHandler(async (req, res) => {
     const itens = await prisma.item.findMany({
-        // Item sem código ainda (sem etiqueta física impressa nem
-        // gerada) não tem o que ser escaneado — não faz sentido levar
-        // pro cache offline do app.
-        where: { codigo: { not: null } },
+        where: filtroDepartamento(req.usuario),
         select: {
             id: true,
-            codigo: true,
-            numeroEtiqueta: true,
-            patrimonioDuplicado: true,
             descricao: true,
             categoria: true,
             observacoes: true,
+            localizacaoFisica: true,
             situacaoAtual: true,
-            setorAtual: { select: { nome: true, terminal: true } },
+            departamentoId: true,
+            departamento: { select: { id: true, nome: true } },
         },
     });
 
     res.json(
         itens.map((item) => ({
             id: item.id,
-            codigo: item.codigo,
-            numeroEtiqueta: item.numeroEtiqueta,
-            patrimonioDuplicado: item.patrimonioDuplicado,
             descricao: item.descricao,
             categoria: item.categoria,
             observacoes: item.observacoes,
+            localizacaoFisica: item.localizacaoFisica,
             situacaoAtual: item.situacaoAtual,
-            // Cache do app é só um texto exibível (ver cache "setores"
-            // no SQLite do app) — não precisa saber do enum Terminal,
-            // só mostrar "Terminal — Setor" já pronto.
-            setorAtual: nomeCompletoSetor(item.setorAtual),
+            departamentoId: item.departamentoId,
+            departamento: item.departamento?.nome ?? null,
         }))
     );
-});
-
-// GET /itens/codigo/:codigo — busca pelo texto lido do código de
-// barras/QR Code (modo online).
-//
-// "codigo" NÃO é mais único no banco (ver schema.prisma): uma
-// etiqueta de patrimônio física pode estar colada em mais de um bem
-// por engano, e aí dois itens diferentes têm o mesmo código de
-// verdade — sem sufixo inventado. Por isso a busca é sempre por
-// "quantos itens batem com esse texto" (por codigo OU numeroEtiqueta,
-// que são defensivamente checados os dois): 0 → não encontrado, 1 →
-// abre direto, mais de 1 → devolve a lista pra quem bipou escolher o
-// item físico certo (ver "patrimonioDuplicado").
-const buscarPorCodigo = asyncHandler(async (req, res) => {
-    // Trim defensivo aqui também (não só no front): um leitor de
-    // código de barras USB, ou a câmera decodificando uma etiqueta
-    // mal impressa, às vezes manda espaço/quebra de linha sobrando
-    // no texto — sem isso, a comparação exata falha silenciosamente
-    // e cai pro 404, mesmo o item existindo.
-    const codigo = String(req.params.codigo ?? '').trim();
-
-    if (!codigo) {
-        return res.status(404).json({ erro: 'Item não encontrado' });
-    }
-
-    let candidatos = await prisma.item.findMany({
-        where: { OR: [{ codigo }, { numeroEtiqueta: codigo }] },
-        include: { setorAtual: true },
-    });
-
-    // Fallback extra: etiqueta de patrimônio lida com zero(s) à
-    // esquerda a mais ou a menos do que está gravado no banco (ex.
-    // câmera/leitor devolve "09637" e o cadastro tem "9637", ou
-    // vice-versa). Só entra aqui se nada bateu na tentativa exata
-    // acima, e só pra código puramente numérico.
-    if (candidatos.length === 0 && /^\d+$/.test(codigo)) {
-        const semZerosEsquerda = codigo.replace(/^0+(?=\d)/, '');
-        if (semZerosEsquerda !== codigo) {
-            candidatos = await prisma.item.findMany({
-                where: {
-                    OR: [{ codigo: semZerosEsquerda }, { numeroEtiqueta: semZerosEsquerda }],
-                },
-                include: { setorAtual: true },
-            });
-        }
-    }
-
-    if (candidatos.length === 0) {
-        return res.status(404).json({ erro: 'Item não encontrado' });
-    }
-    if (candidatos.length === 1) {
-        return res.json(candidatos[0]);
-    }
-
-    res.json({ ambiguo: true, itens: candidatos });
 });
 
 // GET /itens/:id — detalhe completo (painel / app online)
 const buscarPorId = asyncHandler(async (req, res) => {
     const item = await prisma.item.findUnique({
         where: { id: parseId(req.params.id) },
-        include: { setorAtual: true },
+        include: { departamento: true, fotos: true },
     });
 
     if (!item) {
         return res.status(404).json({ erro: 'Item não encontrado' });
+    }
+    if (!podeOperarDepartamento(req.usuario, item.departamentoId)) {
+        return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
     }
 
     res.json(item);
 });
 
 // GET /itens/:id/eventos — histórico completo (buscado sob demanda,
-// nunca cacheado localmente no app — ver decisão de arquitetura)
+// nunca cacheado localmente no app)
 const listarHistorico = asyncHandler(async (req, res) => {
+    const item = await prisma.item.findUnique({ where: { id: parseId(req.params.id) } });
+    if (!item) {
+        return res.status(404).json({ erro: 'Item não encontrado' });
+    }
+    if (!podeOperarDepartamento(req.usuario, item.departamentoId)) {
+        return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
+    }
+
     const eventos = await prisma.eventoMovimentacao.findMany({
-        where: { itemId: parseId(req.params.id) },
+        where: { itemId: item.id },
         include: {
             usuario: { select: { nome: true } },
-            setorAnterior: { select: { nome: true, terminal: true } },
-            setorNovo: { select: { nome: true, terminal: true } },
+            departamentoAnterior: { select: { nome: true } },
+            departamentoNovo: { select: { nome: true } },
         },
         orderBy: { timestampEvento: 'desc' },
     });
@@ -271,98 +220,51 @@ const listarHistorico = asyncHandler(async (req, res) => {
     res.json(eventos);
 });
 
-// POST /itens — cadastro de novo item (exige conexão; papel:
-// admin ou cadastrador).
-//
-// O código do item (padrão patrimônio, só dígitos) só existe quando
-// existe uma etiqueta física correspondente:
-//
-//  1. O item já tem uma etiqueta de patrimônio física (foi lida por
-//     QR/código de barras, ou digitada na mão) — usamos esse número
-//     direto como código, sem inventar nada.
-//  2. O item não tem etiqueta física nenhuma ainda — NÃO geramos
-//     código nenhum aqui. Ele fica com codigo=null até alguém decidir
-//     imprimir uma etiqueta pra ele de verdade — é só nesse momento
-//     (gerar lote, adicionar a um lote ou baixar o CSV avulso do
-//     item — ver lotes.controller.js e exportarCsv abaixo) que um
-//     número é gerado, pra nunca existir código no sistema sem
-//     existir etiqueta física pra ele (ver conversa com o João).
-//
-// etiquetaImpressa acompanha isso: item com etiqueta física (caso 1)
-// já está com etiqueta "resolvida" fisicamente, então nasce com
-// etiquetaImpressa=true — não faz sentido aparecer como "pendente"
-// numa etiqueta que já existe colada no equipamento. Só o caso 2
-// nasce pendente de verdade (false), e vira true quando alguém manda
-// imprimir via lote/CSV avulso.
-//
-// "codigo" não é mais único no banco (ver schema.prisma) — cadastrar
-// um item com um numeroEtiqueta que já existe em outro item NÃO é
-// mais um erro 409: é um caso real (a mesma etiqueta física colada em
-// mais de um bem por engano). Em vez de bloquear, marca os dois como
-// "patrimonioDuplicado" pra aparecer sinalizado no painel/app, e quem
-// bipar essa etiqueta recebe a lista dos itens pra escolher o certo
-// (ver buscarPorCodigo acima).
+// POST /itens — cadastro de novo item (exige conexão; papel: admin,
+// gerência, supervisor, encarregado ou operador — ver rota; quem
+// não tem acesso global só pode cadastrar dentro do(s) seu(s)
+// departamento(s)).
 const criar = asyncHandler(async (req, res) => {
-    const { descricao, categoria, observacoes, setorInicialId, situacaoInicial, numeroEtiqueta } = req.body;
+    const { descricao, categoria, observacoes, departamentoId, localizacaoFisica, situacaoInicial } = req.body;
 
     if (!descricao) {
         return res.status(400).json({ erro: 'Descrição é obrigatória' });
+    }
+    if (!departamentoId) {
+        return res.status(400).json({ erro: 'Departamento é obrigatório' });
     }
     if (situacaoInicial && !SITUACOES_VALIDAS.includes(situacaoInicial)) {
         return res.status(400).json({ erro: 'Situação inválida' });
     }
 
-    const setorInicialIdValido = setorInicialId ? parseId(setorInicialId, 'setorInicialId') : null;
-    if (setorInicialIdValido) {
-        const setor = await prisma.setor.findUnique({ where: { id: setorInicialIdValido } });
-        if (!setor) {
-            return res.status(400).json({ erro: 'Setor informado não existe' });
-        }
+    const departamentoIdValido = parseId(departamentoId, 'departamentoId');
+    if (!podeOperarDepartamento(req.usuario, departamentoIdValido)) {
+        return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
     }
 
-    const codigo = numeroEtiqueta ? String(numeroEtiqueta).trim() : null;
+    const departamento = await prisma.departamento.findUnique({ where: { id: departamentoIdValido } });
+    if (!departamento) {
+        return res.status(400).json({ erro: 'Departamento informado não existe' });
+    }
 
-    const item = await prisma.$transaction(async (tx) => {
-        const outrosComMesmoCodigo = codigo
-            ? await tx.item.findMany({ where: { codigo }, select: { id: true } })
-            : [];
-        const duplicado = outrosComMesmoCodigo.length > 0;
-
-        const novoItem = await tx.item.create({
-            data: {
-                codigo,
-                numeroEtiqueta: codigo,
-                patrimonioDuplicado: duplicado,
-                descricao,
-                categoria: categoria ?? null,
-                observacoes: observacoes ?? null,
-                setorAtualId: setorInicialIdValido,
-                situacaoAtual: situacaoInicial ?? 'bom',
-                etiquetaImpressa: !!codigo,
-                criadoPor: parseId(req.usuario.id, 'usuarioId'),
-            },
-            include: { setorAtual: true },
-        });
-
-        if (duplicado) {
-            await tx.item.updateMany({
-                where: { id: { in: outrosComMesmoCodigo.map((i) => i.id) } },
-                data: { patrimonioDuplicado: true },
-            });
-        }
-
-        return novoItem;
+    const item = await prisma.item.create({
+        data: {
+            descricao,
+            categoria: categoria ?? null,
+            observacoes: observacoes ?? null,
+            departamentoId: departamentoIdValido,
+            localizacaoFisica: localizacaoFisica?.trim() || null,
+            situacaoAtual: situacaoInicial ?? 'bom',
+            criadoPor: parseId(req.usuario.id, 'usuarioId'),
+        },
+        include: { departamento: true },
     });
 
-    const localItem = item.setorAtual ? ` em "${nomeCompletoSetor(item.setorAtual)}"` : '';
-
     registrarEvento({
-        nivel: item.patrimonioDuplicado ? 'aviso' : 'sucesso',
+        nivel: 'sucesso',
         origem: req.origemCliente,
         acao: 'criar_item',
-        mensagem: item.patrimonioDuplicado
-            ? `${req.usuario.nome} cadastrou "${item.descricao}"${localItem} com etiqueta "${item.codigo}" já usada em outro item (patrimônio duplicado)`
-            : `${req.usuario.nome} cadastrou o item "${item.descricao}"${localItem}`,
+        mensagem: `${req.usuario.nome} cadastrou o item "${item.descricao}" em "${departamento.nome}"`,
         usuarioId: req.usuario.id,
         usuarioNome: req.usuario.nome,
         rota: 'POST /itens',
@@ -371,21 +273,30 @@ const criar = asyncHandler(async (req, res) => {
     res.status(201).json(item);
 });
 
-// PUT /itens/:id — edição de dados cadastrais (descrição/categoria).
-// Exige conexão — não passa pela fila de eventos offline (ver
-// decisão de arquitetura: sem mecanismo de resolução de conflito
-// para esse tipo de edição).
+// PUT /itens/:id — edição de dados cadastrais. Exige conexão — não
+// passa pela fila de eventos offline (ver decisão de arquitetura:
+// sem mecanismo de resolução de conflito para esse tipo de edição).
 const atualizar = asyncHandler(async (req, res) => {
-    const { descricao, categoria, observacoes } = req.body;
+    const { descricao, categoria, observacoes, localizacaoFisica } = req.body;
+    const itemId = parseId(req.params.id);
+
+    const atual = await prisma.item.findUnique({ where: { id: itemId } });
+    if (!atual) {
+        return res.status(404).json({ erro: 'Item não encontrado' });
+    }
+    if (!podeOperarDepartamento(req.usuario, atual.departamentoId)) {
+        return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
+    }
 
     const item = await prisma.item.update({
-        where: { id: parseId(req.params.id) },
+        where: { id: itemId },
         data: {
             ...(descricao !== undefined ? { descricao } : {}),
             ...(categoria !== undefined ? { categoria } : {}),
             ...(observacoes !== undefined ? { observacoes } : {}),
+            ...(localizacaoFisica !== undefined ? { localizacaoFisica: localizacaoFisica?.trim() || null } : {}),
         },
-        include: { setorAtual: true },
+        include: { departamento: true },
     });
 
     registrarEvento({
@@ -393,7 +304,7 @@ const atualizar = asyncHandler(async (req, res) => {
         origem: req.origemCliente,
         acao: 'atualizar_item',
         mensagem: `${req.usuario.nome} editou o cadastro do item "${item.descricao}"${
-            item.setorAtual ? ` (${nomeCompletoSetor(item.setorAtual)})` : ''
+            item.departamento ? ` (${item.departamento.nome})` : ''
         }`,
         usuarioId: req.usuario.id,
         usuarioNome: req.usuario.nome,
@@ -403,33 +314,38 @@ const atualizar = asyncHandler(async (req, res) => {
     res.json(item);
 });
 
-// POST /itens/:id/movimentar — registra mudança de setor e/ou
-// situação pelo painel web (equivalente ao que o app mobile faz
-// offline via fila de eventos, só que direto, já que o painel
-// sempre está online). Gera um EventoMovimentacao normal, então
-// entra no mesmo histórico e é compatível com a lógica de
-// recomputo usada pela sincronização do app.
+// POST /itens/:id/movimentar — registra mudança de departamento
+// e/ou situação e/ou localização física. Gera um EventoMovimentacao
+// normal, então entra no mesmo histórico e é compatível com a
+// lógica de recomputo usada pela sincronização do app.
 const registrarMovimentacao = asyncHandler(async (req, res) => {
-    const { setorNovoId, situacaoNova, observacao } = req.body;
+    const { departamentoNovoId, situacaoNova, localizacaoNova, observacao } = req.body;
     const itemId = parseId(req.params.id);
 
     const item = await prisma.item.findUnique({ where: { id: itemId } });
     if (!item) {
         return res.status(404).json({ erro: 'Item não encontrado' });
     }
+    if (!podeOperarDepartamento(req.usuario, item.departamentoId)) {
+        return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
+    }
 
-    if (setorNovoId === undefined && !situacaoNova) {
-        return res.status(400).json({ erro: 'Informe setorNovoId e/ou situacaoNova' });
+    if (departamentoNovoId === undefined && !situacaoNova && localizacaoNova === undefined) {
+        return res.status(400).json({ erro: 'Informe ao menos um campo para movimentar' });
     }
     if (situacaoNova && !SITUACOES_VALIDAS.includes(situacaoNova)) {
         return res.status(400).json({ erro: 'Situação inválida' });
     }
 
-    const setorNovoIdValido = setorNovoId ? parseId(setorNovoId, 'setorNovoId') : null;
-    if (setorNovoIdValido) {
-        const setor = await prisma.setor.findUnique({ where: { id: setorNovoIdValido } });
-        if (!setor) {
-            return res.status(400).json({ erro: 'Setor informado não existe' });
+    let departamentoNovoIdValido = null;
+    if (departamentoNovoId) {
+        departamentoNovoIdValido = parseId(departamentoNovoId, 'departamentoNovoId');
+        if (!podeOperarDepartamento(req.usuario, departamentoNovoIdValido)) {
+            return res.status(403).json({ erro: 'Sem acesso ao departamento de destino' });
+        }
+        const departamento = await prisma.departamento.findUnique({ where: { id: departamentoNovoIdValido } });
+        if (!departamento) {
+            return res.status(400).json({ erro: 'Departamento informado não existe' });
         }
     }
 
@@ -438,8 +354,10 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
             uuidEvento: crypto.randomUUID(),
             itemId,
             usuarioId: parseId(req.usuario.id, 'usuarioId'),
-            setorAnteriorId: item.setorAtualId,
-            setorNovoId: setorNovoIdValido,
+            departamentoAnteriorId: item.departamentoId,
+            departamentoNovoId: departamentoNovoIdValido,
+            localizacaoAnteriorTexto: item.localizacaoFisica,
+            localizacaoNovaTexto: localizacaoNova !== undefined ? (localizacaoNova?.trim() || null) : null,
             situacaoAnterior: item.situacaoAtual,
             situacaoNova: situacaoNova ?? null,
             observacao: observacao ?? null,
@@ -450,10 +368,11 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
     const atualizado = await prisma.item.update({
         where: { id: itemId },
         data: {
-            ...(setorNovoId !== undefined ? { setorAtualId: setorNovoIdValido } : {}),
+            ...(departamentoNovoId !== undefined ? { departamentoId: departamentoNovoIdValido } : {}),
             ...(situacaoNova ? { situacaoAtual: situacaoNova } : {}),
+            ...(localizacaoNova !== undefined ? { localizacaoFisica: localizacaoNova?.trim() || null } : {}),
         },
-        include: { setorAtual: true },
+        include: { departamento: true },
     });
 
     registrarEvento({
@@ -461,7 +380,7 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
         origem: req.origemCliente,
         acao: 'movimentar_item',
         mensagem: `${req.usuario.nome} registrou movimentação do item "${item.descricao}"${
-            atualizado.setorAtual ? ` → setor "${atualizado.setorAtual.nome}"` : ''
+            atualizado.departamento ? ` → departamento "${atualizado.departamento.nome}"` : ''
         }${situacaoNova ? ` (situação: ${situacaoNova})` : ''}`,
         usuarioId: req.usuario.id,
         usuarioNome: req.usuario.nome,
@@ -471,27 +390,26 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
     res.json(atualizado);
 });
 
-// DELETE /itens/:id — exclui o item (só admin; ver rota). Os
-// eventos de movimentação e vínculos com lotes de etiqueta são
-// removidos em cascata pelo próprio banco (onDelete: Cascade no
-// schema), não precisa limpar manualmente.
+// DELETE /itens/:id — exclui o item (só admin/gerência; ver rota).
+// Os eventos de movimentação e fotos são removidos em cascata pelo
+// próprio banco (onDelete: Cascade no schema).
 const excluir = asyncHandler(async (req, res) => {
     const itemId = parseId(req.params.id);
 
-    const item = await prisma.item.findUnique({ where: { id: itemId }, include: { setorAtual: true } });
+    const item = await prisma.item.findUnique({ where: { id: itemId }, include: { departamento: true } });
     if (!item) {
         return res.status(404).json({ erro: 'Item não encontrado' });
     }
 
     await prisma.item.delete({ where: { id: itemId } });
 
-    const localItem = item.setorAtual ? ` (estava em "${nomeCompletoSetor(item.setorAtual)}")` : '';
+    const localItem = item.departamento ? ` (estava em "${item.departamento.nome}")` : '';
 
     registrarEvento({
         nivel: 'sucesso',
         origem: req.origemCliente,
         acao: 'excluir_item',
-        mensagem: `${req.usuario.nome} excluiu o item "${item.descricao}"${item.codigo ? ` (código ${item.codigo})` : ''}${localItem}`,
+        mensagem: `${req.usuario.nome} excluiu o item "${item.descricao}"${localItem}`,
         usuarioId: req.usuario.id,
         usuarioNome: req.usuario.nome,
         rota: `DELETE /itens/${req.params.id}`,
@@ -501,9 +419,7 @@ const excluir = asyncHandler(async (req, res) => {
 });
 
 // POST /itens/excluir-lote — exclui vários itens de uma vez (só
-// admin; ver rota), pra não precisar entrar item por item quando dá
-// pra selecionar uma leva direto na lista. Mesma cascata do excluir()
-// de item único.
+// admin/gerência; ver rota).
 const excluirVarios = asyncHandler(async (req, res) => {
     const { itemIds } = req.body;
 
@@ -513,19 +429,15 @@ const excluirVarios = asyncHandler(async (req, res) => {
 
     const ids = itemIds.map((id) => parseId(id, 'itemId'));
 
-    // Busca os itens ANTES de excluir — depois do delete não tem mais
-    // como saber quais eram, e sem isso o log só dizia "excluiu N
-    // itens", sem rastro de QUAIS (ruim pra auditoria de uma exclusão
-    // em lote, que é justamente a mais arriscada de reverter).
     const itensParaExcluir = await prisma.item.findMany({
         where: { id: { in: ids } },
-        include: { setorAtual: true },
+        include: { departamento: true },
     });
 
     const resultado = await prisma.item.deleteMany({ where: { id: { in: ids } } });
 
     const listaDetalhada = itensParaExcluir
-        .map((i) => `#${i.id} — "${i.descricao}"${i.codigo ? ` (código ${i.codigo})` : ''}${i.setorAtual ? ` — ${nomeCompletoSetor(i.setorAtual)}` : ''}`)
+        .map((i) => `#${i.id} — "${i.descricao}"${i.departamento ? ` — ${i.departamento.nome}` : ''}`)
         .join('\n');
 
     registrarEvento({
@@ -542,58 +454,10 @@ const excluirVarios = asyncHandler(async (req, res) => {
     res.json({ excluidos: resultado.count });
 });
 
-// GET /itens/:id/csv — exporta o próprio item no mesmo formato usado
-// na exportação de lote (codigo,descricao,setor), pra dar pra baixar
-// de novo/reimprimir a etiqueta de um item avulso sem precisar gerar
-// (ou achar) o lote inteiro em que ele entrou.
-const exportarCsv = asyncHandler(async (req, res) => {
-    let item = await prisma.item.findUnique({
-        where: { id: parseId(req.params.id) },
-        include: { setorAtual: true },
-    });
-
-    if (!item) {
-        return res.status(404).json({ erro: 'Item não encontrado' });
-    }
-
-    // Item sem etiqueta física ainda e sem código: baixar o CSV É a
-    // intenção de imprimir agora, então é aqui que o código é gerado
-    // (ver comentário em criar(), acima). Precisa estar dentro de uma
-    // transação — proximoNumeroDisponivel() usa um lock consultivo que
-    // só protege contra concorrência enquanto a transação que o pegou
-    // ainda não terminou (ver utils/codigoGerado.js).
-    if (!item.codigo) {
-        item = await prisma.$transaction(async (tx) => {
-            const codigo = await proximoNumeroDisponivel(tx);
-            return tx.item.update({
-                where: { id: item.id },
-                data: { codigo },
-                include: { setorAtual: true },
-            });
-        });
-    }
-
-    const escapar = (v) => `"${String(v).replace(/"/g, '""')}"`;
-    const linhas = [
-        'codigo,descricao,setor',
-        [escapar(item.codigo), escapar(item.descricao), escapar(item.setorAtual?.nome ?? '')].join(','),
-    ];
-    const csv = linhas.join('\n');
-
-    // Mesmo encoding ANSI/Windows-1252 usado na exportação de lote —
-    // ver comentário em lotes.controller.js#exportarCsv.
-    const bufferLatin1 = Buffer.from(csv, 'latin1');
-
-    res.setHeader('Content-Type', 'text/csv; charset=ISO-8859-1');
-    res.setHeader('Content-Disposition', `attachment; filename="${item.codigo}.csv"`);
-    res.send(bufferLatin1);
-});
-
 module.exports = {
     listar,
     exportarXlsx,
     sync,
-    buscarPorCodigo,
     buscarPorId,
     listarHistorico,
     criar,
@@ -601,5 +465,4 @@ module.exports = {
     registrarMovimentacao,
     excluir,
     excluirVarios,
-    exportarCsv,
 };

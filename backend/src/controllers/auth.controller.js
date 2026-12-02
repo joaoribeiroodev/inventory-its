@@ -18,6 +18,7 @@ const login = asyncHandler(async (req, res) => {
 
     const usuario = await prisma.usuario.findFirst({
         where: { OR: [{ email: identificador }, { usuario: identificador }] },
+        include: { departamentos: { select: { departamentoId: true } } },
     });
 
     if (!usuario || !usuario.ativo) {
@@ -45,7 +46,10 @@ const login = asyncHandler(async (req, res) => {
         return res.status(401).json({ erro: 'Credenciais inválidas' });
     }
 
-    const token = gerarToken(usuario);
+    // Achata usuarios_departamentos pra um array de ids — é só isso
+    // que gerarToken() precisa pra embutir no JWT (ver utils/jwt.js).
+    const departamentoIds = usuario.departamentos.map((ud) => ud.departamentoId);
+    const token = gerarToken({ ...usuario, departamentos: departamentoIds });
 
     registrarEvento({
         nivel: 'sucesso',
@@ -65,6 +69,8 @@ const login = asyncHandler(async (req, res) => {
             usuario: usuario.usuario,
             email: usuario.email,
             papel: usuario.papel,
+            terminal: usuario.terminal,
+            departamentos: departamentoIds,
         },
     });
 });

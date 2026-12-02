@@ -12,7 +12,12 @@ function autenticar(req, res, next) {
 
     try {
         const payload = verificarToken(token);
-        req.usuario = { id: payload.sub, papel: payload.papel, nome: payload.nome };
+        req.usuario = {
+            id: payload.sub,
+            papel: payload.papel,
+            nome: payload.nome,
+            departamentoIds: payload.departamentoIds ?? [],
+        };
         next();
     } catch (err) {
         return res.status(401).json({ erro: 'Token inválido ou expirado' });
@@ -34,7 +39,12 @@ function autenticarOpcional(req, res, next) {
 
     try {
         const payload = verificarToken(authHeader.substring('Bearer '.length));
-        req.usuario = { id: payload.sub, papel: payload.papel, nome: payload.nome };
+        req.usuario = {
+            id: payload.sub,
+            papel: payload.papel,
+            nome: payload.nome,
+            departamentoIds: payload.departamentoIds ?? [],
+        };
     } catch {
         // token presente mas inválido/expirado — segue como anônimo
         // em vez de bloquear o relato do evento

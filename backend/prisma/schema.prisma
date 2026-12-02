@@ -10,6 +10,22 @@
 // mesmo schema em SQL puro, aplicável via `psql` direto (só fala
 // com o Postgres, nenhuma chamada externa). Se o schema.prisma
 // mudar, schema.sql precisa ser atualizado junto.
+//
+// REFORMULAÇÃO 02/12/2026 (ver proposta no projeto): banco de
+// produção foi zerado de propósito pra essa mudança — não existe
+// migração de dado antigo aqui. Principais mudanças:
+//   - Setor (físico, Terminal+sala) sai; entra Departamento (quem é
+//     dono/responsável pelo item — controla acesso) + um campo de
+//     texto livre pra localização física no Item.
+//   - Papel ganha 5 níveis (admin/gerencia/supervisor/encarregado/
+//     operador) em vez de 3; Supervisor/Encarregado/Operador podem
+//     pertencer a 1-N departamentos (UsuarioDepartamento).
+//   - Bipagem por código de barras / etiqueta de patrimônio sai por
+//     completo (não é viável no dia a dia real — ver conversa com o
+//     João): Item perde codigo/numeroEtiqueta/patrimonioDuplicado/
+//     etiquetaImpressa/loteEtiquetaId, e os modelos LoteEtiquetas/
+//     LoteEtiquetasItem são removidos. No lugar, Foto passa a ser o
+//     mecanismo de confirmação (ver Modo Auditoria de Departamento).
 // =========================================================
 
 generator client {
@@ -21,9 +37,23 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// 5 níveis — ver seção 2.2 da proposta de reformulação:
+//   admin       — TI, acesso total (inventário de todos os
+//                 departamentos + usuários/departamentos/sistema)
+//   gerencia    — acesso total ao INVENTÁRIO de todos os
+//                 departamentos, sem telas de sistema
+//   supervisor  — gestão operacional completa (cadastra/edita/
+//                 exclui item, fecha auditoria) dentro do(s) seu(s)
+//                 departamento(s)
+//   encarregado — opera e confere dentro do(s) seu(s)
+//                 departamento(s), não mexe no cadastro
+//   operador    — só conferência + movimentação, dentro do(s) seu(s)
+//                 departamento(s)
 enum Papel {
   admin
-  cadastrador
+  gerencia
+  supervisor
+  encarregado
   operador
 }
 
@@ -32,22 +62,46 @@ enum Situacao {
   ruim
 }
 
-// Os terminais físicos da Internacional Travessias (prédios), mais
-// "ferry_boat" pras embarcações da frota — que não ficam em nenhum
-// dos dois prédios, então entravam erradas em "Bom Despacho" por
-// padrão na migração 002 (ver 003_ferry_boat.sql e conversa com o
-// João). Antes disso, "Setor.nome" misturava terminal + departamento
-// no mesmo texto (ex. "BOM DESPACHO - CCO" — ver
-// importar-levantamento.js); virou campo próprio porque 1) o painel
-// precisa filtrar/relatar por terminal sem parsear string, e 2) fica
-// explícito que "CCO" do São Joaquim e "CCO" do Bom Despacho são
-// salas físicas diferentes, não o mesmo setor. Pra embarcação, o
-// "Setor" (Setor.nome) é o nome do próprio barco (ex. "FB Rio
-// Paraguaçu").
+// Onde a pessoa de fato trabalha (não mais onde o item fica — ver
+// Item.localizacaoFisica). Os terminais físicos da Internacional
+// Travessias (prédios), mais "ferry_boat" pras embarcações da frota.
 enum Terminal {
   sao_joaquim
   bom_despacho
   ferry_boat
+}
+
+// Quem é dono/responsável pelo item — define o controle de acesso
+// (o "tenant" de cada usuário/item). Tabela editável (não enum fixo)
+// porque a lista de departamentos tende a crescer/mudar com o tempo,
+// igual Setor era antes.
+model Departamento {
+  id       BigInt   @id @default(autoincrement())
+  nome     String   @unique @db.VarChar(150)
+  ativo    Boolean  @default(true)
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  usuarios          UsuarioDepartamento[]
+  itens             Item[]               @relation("ItemDepartamento")
+  eventosAnteriores EventoMovimentacao[] @relation("DepartamentoAnterior")
+  eventosNovos      EventoMovimentacao[] @relation("DepartamentoNovo")
+
+  @@map("departamentos")
+}
+
+// Relação N-N entre Usuario e Departamento — só usada por
+// supervisor/encarregado/operador (ver 2.2 da proposta). Admin e
+// gerência não precisam de linha aqui: o acesso deles já é global
+// pelo papel, verificado no código, não por dado.
+model UsuarioDepartamento {
+  usuarioId      BigInt @map("usuario_id")
+  departamentoId BigInt @map("departamento_id")
+
+  usuario     Usuario      @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  departamento Departamento @relation(fields: [departamentoId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, departamentoId])
+  @@map("usuarios_departamentos")
 }
 
 model Usuario {
@@ -62,14 +116,19 @@ model Usuario {
   email        String   @unique @db.VarChar(190)
   senhaHash    String   @map("senha_hash") @db.VarChar(255)
   papel        Papel    @default(operador)
+  // Terminal onde a pessoa de fato trabalha (ver enum Terminal acima)
+  // — independente do(s) departamento(s) dela. Obrigatório pra toda
+  // conta nova.
+  terminal     Terminal
   ativo        Boolean  @default(true)
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em")
 
+  departamentos   UsuarioDepartamento[]
   dispositivos    Dispositivo[]
   itensCriados    Item[]               @relation("ItemCriadoPor")
   eventos         EventoMovimentacao[]
-  lotesEtiquetas  LoteEtiquetas[]
+  fotos           Foto[]
 
   @@map("usuarios")
 }
@@ -88,140 +147,105 @@ model Dispositivo {
   @@map("dispositivos")
 }
 
-model Setor {
-  id        BigInt   @id @default(autoincrement())
-  terminal  Terminal
-  // Só o nome do departamento/sala (ex. "CCO", "TI") — SEM o prédio
-  // mais (ver enum Terminal acima). Não é mais @unique sozinho: o
-  // mesmo departamento existe nos dois terminais (são salas físicas
-  // diferentes), então a combinação terminal+nome é que precisa ser
-  // única.
-  nome      String   @db.VarChar(150)
-  descricao String?  @db.VarChar(255)
-  ativo     Boolean  @default(true)
-  criadoEm  DateTime @default(now()) @map("criado_em")
-
-  itensAtuais      Item[]               @relation("ItemSetorAtual")
-  eventosAnteriores EventoMovimentacao[] @relation("SetorAnterior")
-  eventosNovos      EventoMovimentacao[] @relation("SetorNovo")
-
-  @@map("setores")
-  @@unique([terminal, nome])
-}
-
 model Item {
-  id                BigInt    @id @default(autoincrement())
-  // Nulo até o item ganhar um código de verdade: na hora de cadastrar
-  // (se já tem etiqueta de patrimônio física) ou na hora de entrar
-  // num lote de impressão (se não tem — o código só é gerado nesse
-  // momento, pra nunca existir código no sistema sem existir etiqueta
-  // física correspondente — ver conversa com o João).
-  // NÃO é @unique de propósito (era antes — ver histórico): uma
-  // etiqueta de patrimônio física pode estar colada em mais de um bem
-  // por engano (ver levantamento patrimonial de 2026), e nesse caso
-  // dois itens DIFERENTES têm o mesmo "codigo" de verdade — sem
-  // inventar sufixo tipo "-A"/"-B", que fazia o código de barras
-  // bipado não bater com o item achado (ver conversa com o João).
-  // "patrimonioDuplicado" sinaliza esse caso visualmente, e
-  // buscarPorCodigo() já devolve os vários itens pra quem bipou
-  // escolher o certo.
-  codigo            String?   @db.VarChar(30)
-  descricao         String    @db.VarChar(255)
-  categoria         String?   @db.VarChar(100)
+  id           BigInt   @id @default(autoincrement())
+  descricao    String   @db.VarChar(255)
+  categoria    String?  @db.VarChar(100)
   // Texto livre pra qualquer nota adicional sobre o item (estado,
   // detalhe de manutenção, observação do cadastrador etc.) —
   // independente do histórico de movimentação, que já tem seu
   // próprio campo "observacao" por evento (EventoMovimentacao).
-  observacoes       String?   @db.Text
+  observacoes  String?  @db.Text
 
-  // Número bruto lido do código de barras da etiqueta de patrimônio
-  // física (ex.: "9637"). Sempre igual ao "codigo" quando o item tem
-  // etiqueta física (os dois só divergem pra item sem etiqueta nenhuma,
-  // que nasce com codigo=null até ganhar um número gerado pelo sistema
-  // — ver codigoGerado.js). Mantido como campo à parte porque é o
-  // valor "bruto" físico, útil pra busca/depuração mesmo se "codigo"
-  // um dia precisar de alguma transformação.
-  numeroEtiqueta       String?   @map("numero_etiqueta") @db.VarChar(30)
-  // true quando numeroEtiqueta é compartilhado por mais de um item —
-  // sinaliza no painel que esse bem física precisa ser re-etiquetado.
-  patrimonioDuplicado  Boolean   @default(false) @map("patrimonio_duplicado")
+  // Dono/responsável — controla quem pode ver/operar esse item (ver
+  // middleware de autorização). Obrigatório.
+  departamentoId BigInt @map("departamento_id")
 
-  setorAtualId      BigInt?   @map("setor_atual_id")
-  situacaoAtual     Situacao  @default(bom) @map("situacao_atual")
+  // Onde o item está DE VERDADE, fisicamente — texto livre (ex.
+  // "Bom Despacho — Sala CCO — 2º andar"), no lugar do antigo
+  // Terminal+Setor estruturado. Opcional porque nem todo cadastro
+  // precisa disso no momento da criação.
+  localizacaoFisica String? @map("localizacao_fisica") @db.VarChar(255)
 
-  etiquetaImpressa  Boolean   @default(false) @map("etiqueta_impressa")
-  loteEtiquetaId    BigInt?   @map("lote_etiqueta_id")
+  situacaoAtual Situacao @default(bom) @map("situacao_atual")
 
-  criadoPor         BigInt?   @map("criado_por")
-  criadoEm          DateTime  @default(now()) @map("criado_em")
-  atualizadoEm      DateTime  @default(now()) @updatedAt @map("atualizado_em")
+  criadoPor    BigInt?   @map("criado_por")
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+  atualizadoEm DateTime  @default(now()) @updatedAt @map("atualizado_em")
 
-  setorAtual        Setor?               @relation("ItemSetorAtual", fields: [setorAtualId], references: [id], onDelete: SetNull)
-  criadoPorUsuario  Usuario?             @relation("ItemCriadoPor", fields: [criadoPor], references: [id])
-  eventos           EventoMovimentacao[]
-  lotes             LoteEtiquetasItem[]
+  departamento     Departamento          @relation("ItemDepartamento", fields: [departamentoId], references: [id])
+  criadoPorUsuario Usuario?              @relation("ItemCriadoPor", fields: [criadoPor], references: [id])
+  eventos          EventoMovimentacao[]
+  fotos            Foto[]
 
   @@map("itens")
-  @@index([setorAtualId])
-  @@index([etiquetaImpressa])
-  @@index([numeroEtiqueta])
-  // codigo perdeu o @unique (duplicidade física é permitida agora),
-  // mas continua sendo a busca mais comum do sistema — precisa do
-  // índice à parte, já que não ganha mais um automático.
-  @@index([codigo])
+  @@index([departamentoId])
 }
 
 model EventoMovimentacao {
-  id                    BigInt   @id @default(autoincrement())
-  itemId                BigInt   @map("item_id")
-  usuarioId             BigInt   @map("usuario_id")
-  dispositivoId         BigInt?  @map("dispositivo_id")
+  id            BigInt   @id @default(autoincrement())
+  itemId        BigInt   @map("item_id")
+  usuarioId     BigInt   @map("usuario_id")
+  dispositivoId BigInt?  @map("dispositivo_id")
 
-  setorAnteriorId       BigInt?  @map("setor_anterior_id")
-  setorNovoId           BigInt?  @map("setor_novo_id")
-  situacaoAnterior      String?  @map("situacao_anterior") @db.VarChar(30)
-  situacaoNova          String?  @map("situacao_nova") @db.VarChar(30)
+  departamentoAnteriorId BigInt?  @map("departamento_anterior_id")
+  departamentoNovoId     BigInt?  @map("departamento_novo_id")
+  // Snapshot de texto livre da localização física antes/depois dessa
+  // movimentação — não é FK (é só texto), já que Item.localizacaoFisica
+  // também é texto livre.
+  localizacaoAnteriorTexto String? @map("localizacao_anterior_texto") @db.VarChar(255)
+  localizacaoNovaTexto     String? @map("localizacao_nova_texto") @db.VarChar(255)
+  situacaoAnterior         String? @map("situacao_anterior") @db.VarChar(30)
+  situacaoNova             String? @map("situacao_nova") @db.VarChar(30)
 
-  observacao            String?  @db.VarChar(255)
+  observacao String? @db.VarChar(255)
 
-  uuidEvento            String   @unique @map("uuid_evento") @db.Char(36)
+  uuidEvento String @unique @map("uuid_evento") @db.Char(36)
 
   timestampEvento       DateTime @map("timestamp_evento")
   timestampSincronizado DateTime @default(now()) @map("timestamp_sincronizado")
 
-  item           Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  usuario        Usuario      @relation(fields: [usuarioId], references: [id])
-  dispositivo    Dispositivo? @relation(fields: [dispositivoId], references: [id])
-  setorAnterior  Setor?       @relation("SetorAnterior", fields: [setorAnteriorId], references: [id], onDelete: SetNull)
-  setorNovo      Setor?       @relation("SetorNovo", fields: [setorNovoId], references: [id], onDelete: SetNull)
+  item               Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  usuario            Usuario       @relation(fields: [usuarioId], references: [id])
+  dispositivo        Dispositivo?  @relation(fields: [dispositivoId], references: [id])
+  departamentoAnterior Departamento? @relation("DepartamentoAnterior", fields: [departamentoAnteriorId], references: [id], onDelete: SetNull)
+  departamentoNovo     Departamento? @relation("DepartamentoNovo", fields: [departamentoNovoId], references: [id], onDelete: SetNull)
 
   @@map("eventos_movimentacao")
   @@index([itemId, timestampEvento])
   @@index([usuarioId])
 }
 
-model LoteEtiquetas {
-  id               BigInt   @id @default(autoincrement())
-  usuarioId        BigInt   @map("usuario_id")
-  quantidadeItens  Int      @default(0) @map("quantidade_itens")
-  observacao       String?  @db.VarChar(255)
-  criadoEm         DateTime @default(now()) @map("criado_em")
-
-  usuario Usuario             @relation(fields: [usuarioId], references: [id])
-  itens   LoteEtiquetasItem[]
-
-  @@map("lotes_etiquetas")
+// Duas finalidades diferentes, ver seção 6.2 da proposta:
+//   cadastro     — referência do item (como ele é), opcional,
+//                  atualizável a qualquer momento
+//   confirmacao  — tirada DURANTE uma conferência (Modo Auditoria de
+//                  Departamento), evidência de "vi esse item, agora,
+//                  nesse lugar"; não substitui a foto de cadastro
+// Substitui por completo a bipagem/etiqueta de patrimônio como forma
+// de identificar/confirmar um item (não é viável usar código de
+// barras físico no dia a dia real — ver conversa com o João).
+enum TipoFoto {
+  cadastro
+  confirmacao
 }
 
-model LoteEtiquetasItem {
-  loteId BigInt @map("lote_id")
-  itemId BigInt @map("item_id")
+model Foto {
+  id        BigInt   @id @default(autoincrement())
+  itemId    BigInt   @map("item_id")
+  usuarioId BigInt?  @map("usuario_id")
+  tipo      TipoFoto
+  // Guardamos só a URL/referência (ver DEPLOY.md e storage.js) — o
+  // arquivo em si fica num volume local do Docker (self-hosted),
+  // servido por uma rota estática do backend.
+  url       String   @db.VarChar(500)
+  criadoEm  DateTime @default(now()) @map("criado_em")
 
-  lote LoteEtiquetas @relation(fields: [loteId], references: [id], onDelete: Cascade)
-  item Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item    Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  usuario Usuario? @relation(fields: [usuarioId], references: [id])
 
-  @@id([loteId, itemId])
-  @@map("lote_etiquetas_itens")
+  @@map("fotos")
+  @@index([itemId, tipo])
 }
 
 enum NivelLog {
@@ -242,15 +266,15 @@ enum OrigemLog {
 // administradores uma visão de "o que está acontecendo" sem precisar
 // abrir console/logs de servidor (ver tela de Monitoramento no
 // painel web). Toda ação sensível (login, cadastro/edição/exclusão
-// de item, usuário, setor, lote, sincronização do app) grava uma
+// de item, usuário, departamento, sincronização do app) grava uma
 // linha aqui, além de QUALQUER exceção não tratada ser capturada
 // automaticamente pelo errorHandler.
 //
-// "usuarioId" NÃO é uma foreign key de propósito (igual
-// Item.loteEtiquetaId): um log precisa sobreviver à exclusão do
-// usuário que o gerou (auditoria), então guardamos também
-// "usuarioNome" como uma cópia ("snapshot") do nome na hora do
-// evento — continua legível mesmo que o usuário seja excluído depois.
+// "usuarioId" NÃO é uma foreign key de propósito: um log precisa
+// sobreviver à exclusão do usuário que o gerou (auditoria), então
+// guardamos também "usuarioNome" como uma cópia ("snapshot") do nome
+// na hora do evento — continua legível mesmo que o usuário seja
+// excluído depois.
 model LogSistema {
   id          BigInt    @id @default(autoincrement())
   nivel       NivelLog

@@ -22,144 +22,120 @@
 -- banco que já tem essas tabelas dá erro "already exists" (não
 -- quebra nada, só não faz nada de novo — não é pensado pra
 -- migração incremental, só pra criação inicial).
+--
+-- REFORMULAÇÃO 02/12/2026: schema inteiro reescrito (departamentos
+-- + papéis + fotos no lugar de bipagem/etiqueta) — ver
+-- schema.prisma pro contexto completo de cada mudança. Validado
+-- rodando "prisma db push" de verdade contra um Postgres novo e
+-- conferindo o SQL resultante (gerado com pg_dump --schema-only),
+-- não escrito à mão sem checar.
 -- =========================================================
 
-CREATE TYPE "Papel" AS ENUM ('admin', 'cadastrador', 'operador');
+CREATE TYPE "Papel" AS ENUM ('admin', 'gerencia', 'supervisor', 'encarregado', 'operador');
 CREATE TYPE "Situacao" AS ENUM ('bom', 'ruim');
 CREATE TYPE "Terminal" AS ENUM ('sao_joaquim', 'bom_despacho', 'ferry_boat');
-
-CREATE TABLE "usuarios" (
-    "id"            BIGSERIAL PRIMARY KEY,
-    "nome"          VARCHAR(150) NOT NULL,
-    "usuario"       VARCHAR(60),
-    "email"         VARCHAR(190) NOT NULL,
-    "senha_hash"    VARCHAR(255) NOT NULL,
-    "papel"         "Papel" NOT NULL DEFAULT 'operador',
-    "ativo"         BOOLEAN NOT NULL DEFAULT true,
-    "criado_em"     TIMESTAMP(3) NOT NULL DEFAULT now(),
-    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT now(),
-    CONSTRAINT "usuarios_usuario_key" UNIQUE ("usuario"),
-    CONSTRAINT "usuarios_email_key" UNIQUE ("email")
-);
-
-CREATE TABLE "dispositivos" (
-    "id"                       BIGSERIAL PRIMARY KEY,
-    "usuario_id"               BIGINT NOT NULL,
-    "identificador"            VARCHAR(190) NOT NULL,
-    "apelido"                  VARCHAR(100),
-    "ultima_sincronizacao_em"  TIMESTAMP(3),
-    "criado_em"                TIMESTAMP(3) NOT NULL DEFAULT now(),
-    CONSTRAINT "dispositivos_identificador_key" UNIQUE ("identificador"),
-    CONSTRAINT "dispositivos_usuario_id_fkey" FOREIGN KEY ("usuario_id")
-        REFERENCES "usuarios" ("id") ON DELETE CASCADE
-);
-
-CREATE TABLE "setores" (
-    "id"        BIGSERIAL PRIMARY KEY,
-    "terminal"  "Terminal" NOT NULL,
-    -- Só o nome do departamento/sala (ex. "CCO") — o terminal (prédio)
-    -- é o campo acima, separado. O mesmo departamento existe nos dois
-    -- terminais (salas físicas diferentes), por isso a unicidade é
-    -- terminal+nome, não nome sozinho.
-    "nome"      VARCHAR(150) NOT NULL,
-    "descricao" VARCHAR(255),
-    "ativo"     BOOLEAN NOT NULL DEFAULT true,
-    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT now(),
-    CONSTRAINT "setores_terminal_nome_key" UNIQUE ("terminal", "nome")
-);
-
-CREATE TABLE "itens" (
-    "id"                    BIGSERIAL PRIMARY KEY,
-    "codigo"                VARCHAR(30),
-    "descricao"             VARCHAR(255) NOT NULL,
-    "categoria"             VARCHAR(100),
-    "observacoes"           TEXT,
-    "numero_etiqueta"       VARCHAR(30),
-    "patrimonio_duplicado"  BOOLEAN NOT NULL DEFAULT false,
-    "setor_atual_id"        BIGINT,
-    "situacao_atual"        "Situacao" NOT NULL DEFAULT 'bom',
-    "etiqueta_impressa"     BOOLEAN NOT NULL DEFAULT false,
-    "lote_etiqueta_id"      BIGINT,
-    "criado_por"            BIGINT,
-    "criado_em"             TIMESTAMP(3) NOT NULL DEFAULT now(),
-    "atualizado_em"         TIMESTAMP(3) NOT NULL DEFAULT now(),
-    CONSTRAINT "itens_setor_atual_id_fkey" FOREIGN KEY ("setor_atual_id")
-        REFERENCES "setores" ("id") ON DELETE SET NULL,
-    CONSTRAINT "itens_criado_por_fkey" FOREIGN KEY ("criado_por")
-        REFERENCES "usuarios" ("id") ON DELETE SET NULL
-);
-
-CREATE INDEX "itens_setor_atual_id_idx" ON "itens" ("setor_atual_id");
-CREATE INDEX "itens_etiqueta_impressa_idx" ON "itens" ("etiqueta_impressa");
-CREATE INDEX "itens_numero_etiqueta_idx" ON "itens" ("numero_etiqueta");
-CREATE INDEX "itens_codigo_idx" ON "itens" ("codigo");
-
-CREATE TABLE "eventos_movimentacao" (
-    "id"                      BIGSERIAL PRIMARY KEY,
-    "item_id"                 BIGINT NOT NULL,
-    "usuario_id"              BIGINT NOT NULL,
-    "dispositivo_id"          BIGINT,
-    "setor_anterior_id"       BIGINT,
-    "setor_novo_id"           BIGINT,
-    "situacao_anterior"       VARCHAR(30),
-    "situacao_nova"           VARCHAR(30),
-    "observacao"              VARCHAR(255),
-    "uuid_evento"             CHAR(36) NOT NULL,
-    "timestamp_evento"        TIMESTAMP(3) NOT NULL,
-    "timestamp_sincronizado"  TIMESTAMP(3) NOT NULL DEFAULT now(),
-    CONSTRAINT "eventos_movimentacao_uuid_evento_key" UNIQUE ("uuid_evento"),
-    CONSTRAINT "eventos_movimentacao_item_id_fkey" FOREIGN KEY ("item_id")
-        REFERENCES "itens" ("id") ON DELETE CASCADE,
-    CONSTRAINT "eventos_movimentacao_usuario_id_fkey" FOREIGN KEY ("usuario_id")
-        REFERENCES "usuarios" ("id"),
-    CONSTRAINT "eventos_movimentacao_dispositivo_id_fkey" FOREIGN KEY ("dispositivo_id")
-        REFERENCES "dispositivos" ("id") ON DELETE SET NULL,
-    CONSTRAINT "eventos_movimentacao_setor_anterior_id_fkey" FOREIGN KEY ("setor_anterior_id")
-        REFERENCES "setores" ("id") ON DELETE SET NULL,
-    CONSTRAINT "eventos_movimentacao_setor_novo_id_fkey" FOREIGN KEY ("setor_novo_id")
-        REFERENCES "setores" ("id") ON DELETE SET NULL
-);
-
-CREATE INDEX "eventos_movimentacao_item_id_timestamp_evento_idx" ON "eventos_movimentacao" ("item_id", "timestamp_evento");
-CREATE INDEX "eventos_movimentacao_usuario_id_idx" ON "eventos_movimentacao" ("usuario_id");
-
-CREATE TABLE "lotes_etiquetas" (
-    "id"               BIGSERIAL PRIMARY KEY,
-    "usuario_id"       BIGINT NOT NULL,
-    "quantidade_itens" INTEGER NOT NULL DEFAULT 0,
-    "observacao"       VARCHAR(255),
-    "criado_em"        TIMESTAMP(3) NOT NULL DEFAULT now(),
-    CONSTRAINT "lotes_etiquetas_usuario_id_fkey" FOREIGN KEY ("usuario_id")
-        REFERENCES "usuarios" ("id")
-);
-
-CREATE TABLE "lote_etiquetas_itens" (
-    "lote_id" BIGINT NOT NULL,
-    "item_id" BIGINT NOT NULL,
-    PRIMARY KEY ("lote_id", "item_id"),
-    CONSTRAINT "lote_etiquetas_itens_lote_id_fkey" FOREIGN KEY ("lote_id")
-        REFERENCES "lotes_etiquetas" ("id") ON DELETE CASCADE,
-    CONSTRAINT "lote_etiquetas_itens_item_id_fkey" FOREIGN KEY ("item_id")
-        REFERENCES "itens" ("id") ON DELETE CASCADE
-);
-
+CREATE TYPE "TipoFoto" AS ENUM ('cadastro', 'confirmacao');
 CREATE TYPE "NivelLog" AS ENUM ('sucesso', 'erro', 'aviso', 'info');
 CREATE TYPE "OrigemLog" AS ENUM ('web', 'app', 'backend');
 
-CREATE TABLE "logs_sistema" (
-    "id"            BIGSERIAL PRIMARY KEY,
-    "nivel"         "NivelLog" NOT NULL,
-    "origem"        "OrigemLog" NOT NULL,
-    "acao"          VARCHAR(100) NOT NULL,
-    "mensagem"      VARCHAR(500) NOT NULL,
-    "detalhes"      TEXT,
-    "usuario_id"    BIGINT,
-    "usuario_nome"  VARCHAR(150),
-    "rota"          VARCHAR(255),
-    "criado_em"     TIMESTAMP(3) NOT NULL DEFAULT now()
+CREATE TABLE departamentos (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    nome character varying(150) NOT NULL UNIQUE,
+    ativo boolean NOT NULL DEFAULT true,
+    criado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX "logs_sistema_nivel_idx" ON "logs_sistema" ("nivel");
-CREATE INDEX "logs_sistema_origem_idx" ON "logs_sistema" ("origem");
-CREATE INDEX "logs_sistema_criado_em_idx" ON "logs_sistema" ("criado_em");
-CREATE INDEX "logs_sistema_usuario_id_idx" ON "logs_sistema" ("usuario_id");
+CREATE TABLE usuarios (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    nome character varying(150) NOT NULL,
+    usuario character varying(60) UNIQUE,
+    email character varying(190) NOT NULL UNIQUE,
+    senha_hash character varying(255) NOT NULL,
+    papel "Papel" NOT NULL DEFAULT 'operador',
+    terminal "Terminal" NOT NULL,
+    ativo boolean NOT NULL DEFAULT true,
+    criado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Relação N-N — só usada por supervisor/encarregado/operador. Admin
+-- e gerência não precisam de linha aqui (acesso já é global pelo
+-- papel, verificado no código).
+CREATE TABLE usuarios_departamentos (
+    usuario_id bigint NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    departamento_id bigint NOT NULL REFERENCES departamentos(id) ON DELETE CASCADE,
+    PRIMARY KEY (usuario_id, departamento_id)
+);
+
+CREATE TABLE dispositivos (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    usuario_id bigint NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    identificador character varying(190) NOT NULL UNIQUE,
+    apelido character varying(100),
+    ultima_sincronizacao_em timestamp(3),
+    criado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE itens (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    descricao character varying(255) NOT NULL,
+    categoria character varying(100),
+    observacoes text,
+    departamento_id bigint NOT NULL REFERENCES departamentos(id),
+    localizacao_fisica character varying(255),
+    situacao_atual "Situacao" NOT NULL DEFAULT 'bom',
+    criado_por bigint REFERENCES usuarios(id) ON DELETE SET NULL,
+    criado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX itens_departamento_id_idx ON itens (departamento_id);
+
+CREATE TABLE eventos_movimentacao (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    item_id bigint NOT NULL REFERENCES itens(id) ON DELETE CASCADE,
+    usuario_id bigint NOT NULL REFERENCES usuarios(id),
+    dispositivo_id bigint REFERENCES dispositivos(id) ON DELETE SET NULL,
+    departamento_anterior_id bigint REFERENCES departamentos(id) ON DELETE SET NULL,
+    departamento_novo_id bigint REFERENCES departamentos(id) ON DELETE SET NULL,
+    localizacao_anterior_texto character varying(255),
+    localizacao_nova_texto character varying(255),
+    situacao_anterior character varying(30),
+    situacao_nova character varying(30),
+    observacao character varying(255),
+    uuid_evento character(36) NOT NULL UNIQUE,
+    timestamp_evento timestamp(3) NOT NULL,
+    timestamp_sincronizado timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX eventos_movimentacao_item_id_timestamp_evento_idx ON eventos_movimentacao (item_id, timestamp_evento);
+CREATE INDEX eventos_movimentacao_usuario_id_idx ON eventos_movimentacao (usuario_id);
+
+-- Confirmação por foto no lugar de bipagem por código de barras —
+-- ver schema.prisma pro porquê. "cadastro" = referência do item;
+-- "confirmacao" = evidência tirada durante o Modo Auditoria de
+-- Departamento.
+CREATE TABLE fotos (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    item_id bigint NOT NULL REFERENCES itens(id) ON DELETE CASCADE,
+    usuario_id bigint REFERENCES usuarios(id) ON DELETE SET NULL,
+    tipo "TipoFoto" NOT NULL,
+    url character varying(500) NOT NULL,
+    criado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX fotos_item_id_tipo_idx ON fotos (item_id, tipo);
+
+CREATE TABLE logs_sistema (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    nivel "NivelLog" NOT NULL,
+    origem "OrigemLog" NOT NULL,
+    acao character varying(100) NOT NULL,
+    mensagem character varying(500) NOT NULL,
+    detalhes text,
+    usuario_id bigint,
+    usuario_nome character varying(150),
+    rota character varying(255),
+    criado_em timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX logs_sistema_nivel_idx ON logs_sistema (nivel);
+CREATE INDEX logs_sistema_origem_idx ON logs_sistema (origem);
+CREATE INDEX logs_sistema_criado_em_idx ON logs_sistema (criado_em);
+CREATE INDEX logs_sistema_usuario_id_idx ON logs_sistema (usuario_id);

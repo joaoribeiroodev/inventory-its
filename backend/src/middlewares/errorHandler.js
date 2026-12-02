@@ -48,11 +48,11 @@ function errorHandler(err, req, res, next) {
         return res.status(404).json({ erro: mensagem });
     }
 
-    // Violação de chave estrangeira (ex: setorNovoId/setorInicialId
-    // apontando pra um setor que já foi excluído) — sem isso virava
+    // Violação de chave estrangeira (ex: departamentoNovoId/departamentoId
+    // apontando pra um departamento que já foi excluído) — sem isso virava
     // 500 genérico em vez de um 400 explicando o que houve.
     if (err.code === 'P2003') {
-        const mensagem = 'Referência inválida: um dos itens relacionados (setor, usuário etc.) não existe mais';
+        const mensagem = 'Referência inválida: um dos itens relacionados (departamento, usuário etc.) não existe mais';
         registrarEvento({
             nivel: 'erro',
             origem: 'backend',

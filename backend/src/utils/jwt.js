@@ -10,12 +10,20 @@ const EXPIRES_IN = process.env.JWT_EXPIRES_IN || '30d';
  * prioriza continuidade operacional em campo sobre revogação
  * imediata de acesso).
  */
+// "departamentoIds": ids (string) dos departamentos do usuário — só
+// relevante pra supervisor/encarregado/operador; admin/gerencia têm
+// visão global e esse array fica vazio (a checagem é só pelo papel,
+// ver utils/escopoAcesso.js). Igual o papel, fica embutido no token
+// pra não precisar de uma consulta extra a cada request — mesma
+// ressalva já registrada na auditoria (🔴 #1): se o departamento de
+// alguém mudar, o token velho continua valendo até expirar.
 function gerarToken(usuario) {
     return jwt.sign(
         {
             sub: usuario.id.toString(),
             papel: usuario.papel,
             nome: usuario.nome,
+            departamentoIds: (usuario.departamentos ?? []).map((d) => d.toString()),
         },
         SECRET,
         { expiresIn: EXPIRES_IN }

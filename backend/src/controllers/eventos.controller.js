@@ -1,11 +1,13 @@
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { registrarEvento } = require('../utils/logger');
+const { podeOperarDepartamento } = require('../utils/escopoAcesso');
 
 /**
- * Recalcula o cache de estado atual (setorAtualId / situacaoAtual)
- * de um item a partir do HISTÓRICO COMPLETO de eventos, ordenado
- * pelo timestamp do aparelho (não pela ordem de chegada).
+ * Recalcula o cache de estado atual (departamentoId / situacaoAtual
+ * / localizacaoFisica) de um item a partir do HISTÓRICO COMPLETO de
+ * eventos, ordenado pelo timestamp do aparelho (não pela ordem de
+ * chegada).
  *
  * Isso é o que torna a sincronização robusta a eventos que chegam
  * fora de ordem (ex: um tablet ficou 2 dias offline e sincroniza
@@ -19,18 +21,24 @@ async function recomputarCacheItem(tx, itemId) {
         orderBy: { timestampEvento: 'asc' },
     });
 
-    let setorAtualId = null;
+    let departamentoId = null;
     let situacaoAtual = 'bom';
+    let localizacaoFisica = null;
 
     for (const evento of eventos) {
-        if (evento.setorNovoId !== null) setorAtualId = evento.setorNovoId;
+        if (evento.departamentoNovoId !== null) departamentoId = evento.departamentoNovoId;
         if (evento.situacaoNova !== null) situacaoAtual = evento.situacaoNova;
+        if (evento.localizacaoNovaTexto !== null) localizacaoFisica = evento.localizacaoNovaTexto;
     }
 
-    await tx.item.update({
-        where: { id: itemId },
-        data: { setorAtualId, situacaoAtual },
-    });
+    const dados = { situacaoAtual, localizacaoFisica };
+    // departamentoId é obrigatório no schema (NOT NULL) — só sobrescreve
+    // se o replay encontrou algum evento com departamento novo definido;
+    // item sempre nasce com um departamento (ver itens.controller.js),
+    // então isso só muda o campo quando realmente houve movimentação.
+    if (departamentoId !== null) dados.departamentoId = departamentoId;
+
+    await tx.item.update({ where: { id: itemId }, data: dados });
 }
 
 /**
@@ -47,27 +55,20 @@ async function recomputarCacheItem(tx, itemId) {
  *   "eventos": [
  *     {
  *       "uuidEvento": "uuid-gerado-no-app",
- *       "itemId": "42",              // preferido — ver abaixo
- *       "itemCodigo": "INV-000042",  // fallback legado — ver abaixo
- *       "setorNovoId": 3,            // opcional
- *       "situacaoNova": "bom",       // opcional
- *       "observacao": "...",         // opcional
+ *       "itemId": "42",
+ *       "departamentoNovoId": 3,       // opcional
+ *       "situacaoNova": "bom",         // opcional
+ *       "localizacaoNova": "Sala 2",   // opcional, texto livre
+ *       "observacao": "...",           // opcional
  *       "timestampEvento": "2026-09-29T14:32:00-03:00"
  *     },
  *     ...
  *   ]
  * }
  *
- * "itemId" é o identificador preferido desde que "codigo" deixou de
- * ser único no banco (etiqueta de patrimônio física duplicada entre
- * dois itens — ver schema.prisma): resolver só por "codigo" seria
- * ambíguo, podia aplicar a movimentação no item físico errado. Apps
- * atualizados sempre mandam itemId; "itemCodigo" continua aceito só
- * como fallback pra eventos que já estavam na fila offline de algum
- * aparelho ANTES dessa mudança — nesse caso pega o primeiro item que
- * bater com o código (melhor possível sem o id; a fila normalmente
- * sincroniza assim que a conexão volta, então esse caso tende a
- * desaparecer sozinho).
+ * REFORMULAÇÃO 02/12/2026: não existe mais "itemCodigo" como
+ * fallback — bipagem de etiqueta foi removida (ver proposta de
+ * reformulação), então todo evento chega com itemId.
  */
 const sincronizar = asyncHandler(async (req, res) => {
     const { dispositivoIdentificador, eventos } = req.body;
@@ -92,49 +93,51 @@ const sincronizar = asyncHandler(async (req, res) => {
     const itensAfetados = new Set();
 
     for (const evento of eventos) {
-        const { uuidEvento, itemId, itemCodigo, setorNovoId, situacaoNova, observacao, timestampEvento } = evento;
+        const {
+            uuidEvento,
+            itemId,
+            departamentoNovoId,
+            situacaoNova,
+            localizacaoNova,
+            observacao,
+            timestampEvento,
+        } = evento;
 
-        if (!uuidEvento || (!itemId && !itemCodigo) || !timestampEvento) {
+        if (!uuidEvento || !itemId || !timestampEvento) {
             resultados.push({ uuidEvento, status: 'erro', motivo: 'campos obrigatórios ausentes' });
             continue;
         }
 
-        // Cada evento do lote é isolado num try/catch próprio — ANTES,
-        // um erro inesperado em UM evento (ex: setorNovoId apontando
-        // pra um setor já excluído, violando a FK) derrubava a
-        // requisição inteira com 500, perdendo o resultado de todos os
-        // outros eventos do lote — inclusive os que já tinham sido
-        // gravados com sucesso ANTES do erro, já que o recomputo do
-        // cache (abaixo) só rodava se o loop inteiro terminasse sem
-        // lançar (ver auditoria QA).
+        // Cada evento do lote é isolado num try/catch próprio — um erro
+        // inesperado em UM evento não derruba o lote inteiro (ver
+        // auditoria QA).
         try {
-            // Idempotência: já processado antes? não faz nada, só confirma
             const jaExiste = await prisma.eventoMovimentacao.findUnique({ where: { uuidEvento } });
             if (jaExiste) {
                 resultados.push({ uuidEvento, status: 'ja_processado' });
                 continue;
             }
 
-            // Preferência por itemId (ver comentário acima) — "codigo"
-            // não é mais único, então só dá pra usar findUnique com o id.
-            const item = itemId
-                ? await prisma.item.findUnique({ where: { id: BigInt(itemId) } })
-                : await prisma.item.findFirst({ where: { codigo: itemCodigo } });
+            const item = await prisma.item.findUnique({ where: { id: BigInt(itemId) } });
             if (!item) {
                 resultados.push({ uuidEvento, status: 'erro', motivo: 'item não encontrado' });
                 continue;
             }
+            if (!podeOperarDepartamento(req.usuario, item.departamentoId)) {
+                resultados.push({ uuidEvento, status: 'erro', motivo: 'sem acesso ao departamento do item' });
+                continue;
+            }
 
-            // Valida o setor de destino ANTES de tentar o INSERT —
-            // sem isso, um setor excluído entre a hora em que o
-            // aparelho ficou offline e a hora da sincronização estourava
-            // uma violação de FK não tratada.
-            let setorNovoIdValido = null;
-            if (setorNovoId) {
-                setorNovoIdValido = BigInt(setorNovoId);
-                const setorExiste = await prisma.setor.findUnique({ where: { id: setorNovoIdValido } });
-                if (!setorExiste) {
-                    resultados.push({ uuidEvento, status: 'erro', motivo: 'setor de destino não existe mais' });
+            let departamentoNovoIdValido = null;
+            if (departamentoNovoId) {
+                departamentoNovoIdValido = BigInt(departamentoNovoId);
+                if (!podeOperarDepartamento(req.usuario, departamentoNovoIdValido)) {
+                    resultados.push({ uuidEvento, status: 'erro', motivo: 'sem acesso ao departamento de destino' });
+                    continue;
+                }
+                const departamentoExiste = await prisma.departamento.findUnique({ where: { id: departamentoNovoIdValido } });
+                if (!departamentoExiste) {
+                    resultados.push({ uuidEvento, status: 'erro', motivo: 'departamento de destino não existe mais' });
                     continue;
                 }
             }
@@ -145,8 +148,10 @@ const sincronizar = asyncHandler(async (req, res) => {
                     itemId: item.id,
                     usuarioId: BigInt(req.usuario.id),
                     dispositivoId: dispositivo.id,
-                    setorAnteriorId: item.setorAtualId,
-                    setorNovoId: setorNovoIdValido,
+                    departamentoAnteriorId: item.departamentoId,
+                    departamentoNovoId: departamentoNovoIdValido,
+                    localizacaoAnteriorTexto: item.localizacaoFisica,
+                    localizacaoNovaTexto: localizacaoNova ?? null,
                     situacaoAnterior: item.situacaoAtual,
                     situacaoNova: situacaoNova ?? null,
                     observacao: observacao ?? null,
