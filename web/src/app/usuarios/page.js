@@ -39,6 +39,14 @@ function ListaDeUsuarios() {
     }, []);
 
     async function handleAlterarStatus(usuario) {
+        // Confirmação explícita — ANTES, um clique sem querer aqui
+        // desativava a conta na hora, sem chance de desfazer (ver
+        // auditoria QA — 02/12/2026); o backend agora também recusa
+        // desativar/rebaixar o último admin ativo do sistema.
+        const acao = usuario.ativo ? 'desativar' : 'ativar';
+        const confirmou = window.confirm(`Tem certeza que quer ${acao} o usuário "${usuario.nome}"?`);
+        if (!confirmou) return;
+
         try {
             await api.atualizarUsuario(usuario.id, { ativo: !usuario.ativo });
             await carregar();

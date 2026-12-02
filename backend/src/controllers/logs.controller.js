@@ -1,5 +1,6 @@
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 
 const NIVEIS_VALIDOS = ['sucesso', 'erro', 'aviso', 'info'];
@@ -63,7 +64,7 @@ const listar = asyncHandler(async (req, res) => {
     const where = {
         ...(nivel && NIVEIS_VALIDOS.includes(nivel) ? { nivel } : {}),
         ...(origem && ORIGENS_VALIDAS.includes(origem) ? { origem } : {}),
-        ...(usuarioId ? { usuarioId: BigInt(usuarioId) } : {}),
+        ...(usuarioId ? { usuarioId: parseId(usuarioId, 'usuarioId') } : {}),
         ...((de || ate)
             ? {
                   criadoEm: {

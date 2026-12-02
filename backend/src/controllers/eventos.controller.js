@@ -99,40 +99,67 @@ const sincronizar = asyncHandler(async (req, res) => {
             continue;
         }
 
-        // Idempotência: já processado antes? não faz nada, só confirma
-        const jaExiste = await prisma.eventoMovimentacao.findUnique({ where: { uuidEvento } });
-        if (jaExiste) {
-            resultados.push({ uuidEvento, status: 'ja_processado' });
-            continue;
+        // Cada evento do lote é isolado num try/catch próprio — ANTES,
+        // um erro inesperado em UM evento (ex: setorNovoId apontando
+        // pra um setor já excluído, violando a FK) derrubava a
+        // requisição inteira com 500, perdendo o resultado de todos os
+        // outros eventos do lote — inclusive os que já tinham sido
+        // gravados com sucesso ANTES do erro, já que o recomputo do
+        // cache (abaixo) só rodava se o loop inteiro terminasse sem
+        // lançar (ver auditoria QA).
+        try {
+            // Idempotência: já processado antes? não faz nada, só confirma
+            const jaExiste = await prisma.eventoMovimentacao.findUnique({ where: { uuidEvento } });
+            if (jaExiste) {
+                resultados.push({ uuidEvento, status: 'ja_processado' });
+                continue;
+            }
+
+            // Preferência por itemId (ver comentário acima) — "codigo"
+            // não é mais único, então só dá pra usar findUnique com o id.
+            const item = itemId
+                ? await prisma.item.findUnique({ where: { id: BigInt(itemId) } })
+                : await prisma.item.findFirst({ where: { codigo: itemCodigo } });
+            if (!item) {
+                resultados.push({ uuidEvento, status: 'erro', motivo: 'item não encontrado' });
+                continue;
+            }
+
+            // Valida o setor de destino ANTES de tentar o INSERT —
+            // sem isso, um setor excluído entre a hora em que o
+            // aparelho ficou offline e a hora da sincronização estourava
+            // uma violação de FK não tratada.
+            let setorNovoIdValido = null;
+            if (setorNovoId) {
+                setorNovoIdValido = BigInt(setorNovoId);
+                const setorExiste = await prisma.setor.findUnique({ where: { id: setorNovoIdValido } });
+                if (!setorExiste) {
+                    resultados.push({ uuidEvento, status: 'erro', motivo: 'setor de destino não existe mais' });
+                    continue;
+                }
+            }
+
+            await prisma.eventoMovimentacao.create({
+                data: {
+                    uuidEvento,
+                    itemId: item.id,
+                    usuarioId: BigInt(req.usuario.id),
+                    dispositivoId: dispositivo.id,
+                    setorAnteriorId: item.setorAtualId,
+                    setorNovoId: setorNovoIdValido,
+                    situacaoAnterior: item.situacaoAtual,
+                    situacaoNova: situacaoNova ?? null,
+                    observacao: observacao ?? null,
+                    timestampEvento: new Date(timestampEvento),
+                },
+            });
+
+            itensAfetados.add(item.id.toString());
+            resultados.push({ uuidEvento, status: 'sincronizado' });
+        } catch (err) {
+            console.error('[eventos.sync] falha ao processar evento', uuidEvento, err);
+            resultados.push({ uuidEvento, status: 'erro', motivo: 'falha inesperada ao processar evento' });
         }
-
-        // Preferência por itemId (ver comentário acima) — "codigo" não
-        // é mais único, então só dá pra usar findUnique com o id.
-        const item = itemId
-            ? await prisma.item.findUnique({ where: { id: BigInt(itemId) } })
-            : await prisma.item.findFirst({ where: { codigo: itemCodigo } });
-        if (!item) {
-            resultados.push({ uuidEvento, status: 'erro', motivo: 'item não encontrado' });
-            continue;
-        }
-
-        await prisma.eventoMovimentacao.create({
-            data: {
-                uuidEvento,
-                itemId: item.id,
-                usuarioId: BigInt(req.usuario.id),
-                dispositivoId: dispositivo.id,
-                setorAnteriorId: item.setorAtualId,
-                setorNovoId: setorNovoId ? BigInt(setorNovoId) : null,
-                situacaoAnterior: item.situacaoAtual,
-                situacaoNova: situacaoNova ?? null,
-                observacao: observacao ?? null,
-                timestampEvento: new Date(timestampEvento),
-            },
-        });
-
-        itensAfetados.add(item.id.toString());
-        resultados.push({ uuidEvento, status: 'sincronizado' });
     }
 
     // Recalcula o cache só dos itens que realmente receberam

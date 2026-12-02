@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const ExcelJS = require('exceljs');
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { parseId } = require('../utils/parseId');
 const { proximoNumeroDisponivel } = require('../utils/codigoGerado');
 const { registrarEvento } = require('../utils/logger');
 const { nomeCompletoSetor, ROTULOS_TERMINAL } = require('../utils/terminal');
@@ -10,6 +11,7 @@ const ROTULOS_SITUACAO = {
     bom: 'Bom',
     ruim: 'Ruim',
 };
+const SITUACOES_VALIDAS = Object.keys(ROTULOS_SITUACAO);
 
 // Monta o "where" da listagem/exportação a partir dos filtros da
 // query string. Usado tanto em listar() quanto em exportarXlsx() pra
@@ -242,7 +244,7 @@ const buscarPorCodigo = asyncHandler(async (req, res) => {
 // GET /itens/:id — detalhe completo (painel / app online)
 const buscarPorId = asyncHandler(async (req, res) => {
     const item = await prisma.item.findUnique({
-        where: { id: BigInt(req.params.id) },
+        where: { id: parseId(req.params.id) },
         include: { setorAtual: true },
     });
 
@@ -257,7 +259,7 @@ const buscarPorId = asyncHandler(async (req, res) => {
 // nunca cacheado localmente no app — ver decisão de arquitetura)
 const listarHistorico = asyncHandler(async (req, res) => {
     const eventos = await prisma.eventoMovimentacao.findMany({
-        where: { itemId: BigInt(req.params.id) },
+        where: { itemId: parseId(req.params.id) },
         include: {
             usuario: { select: { nome: true } },
             setorAnterior: { select: { nome: true, terminal: true } },
@@ -306,6 +308,17 @@ const criar = asyncHandler(async (req, res) => {
     if (!descricao) {
         return res.status(400).json({ erro: 'Descrição é obrigatória' });
     }
+    if (situacaoInicial && !SITUACOES_VALIDAS.includes(situacaoInicial)) {
+        return res.status(400).json({ erro: 'Situação inválida' });
+    }
+
+    const setorInicialIdValido = setorInicialId ? parseId(setorInicialId, 'setorInicialId') : null;
+    if (setorInicialIdValido) {
+        const setor = await prisma.setor.findUnique({ where: { id: setorInicialIdValido } });
+        if (!setor) {
+            return res.status(400).json({ erro: 'Setor informado não existe' });
+        }
+    }
 
     const codigo = numeroEtiqueta ? String(numeroEtiqueta).trim() : null;
 
@@ -323,10 +336,10 @@ const criar = asyncHandler(async (req, res) => {
                 descricao,
                 categoria: categoria ?? null,
                 observacoes: observacoes ?? null,
-                setorAtualId: setorInicialId ? BigInt(setorInicialId) : null,
+                setorAtualId: setorInicialIdValido,
                 situacaoAtual: situacaoInicial ?? 'bom',
                 etiquetaImpressa: !!codigo,
-                criadoPor: BigInt(req.usuario.id),
+                criadoPor: parseId(req.usuario.id, 'usuarioId'),
             },
             include: { setorAtual: true },
         });
@@ -366,7 +379,7 @@ const atualizar = asyncHandler(async (req, res) => {
     const { descricao, categoria, observacoes } = req.body;
 
     const item = await prisma.item.update({
-        where: { id: BigInt(req.params.id) },
+        where: { id: parseId(req.params.id) },
         data: {
             ...(descricao !== undefined ? { descricao } : {}),
             ...(categoria !== undefined ? { categoria } : {}),
@@ -398,7 +411,7 @@ const atualizar = asyncHandler(async (req, res) => {
 // recomputo usada pela sincronização do app.
 const registrarMovimentacao = asyncHandler(async (req, res) => {
     const { setorNovoId, situacaoNova, observacao } = req.body;
-    const itemId = BigInt(req.params.id);
+    const itemId = parseId(req.params.id);
 
     const item = await prisma.item.findUnique({ where: { id: itemId } });
     if (!item) {
@@ -408,14 +421,25 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
     if (setorNovoId === undefined && !situacaoNova) {
         return res.status(400).json({ erro: 'Informe setorNovoId e/ou situacaoNova' });
     }
+    if (situacaoNova && !SITUACOES_VALIDAS.includes(situacaoNova)) {
+        return res.status(400).json({ erro: 'Situação inválida' });
+    }
+
+    const setorNovoIdValido = setorNovoId ? parseId(setorNovoId, 'setorNovoId') : null;
+    if (setorNovoIdValido) {
+        const setor = await prisma.setor.findUnique({ where: { id: setorNovoIdValido } });
+        if (!setor) {
+            return res.status(400).json({ erro: 'Setor informado não existe' });
+        }
+    }
 
     await prisma.eventoMovimentacao.create({
         data: {
             uuidEvento: crypto.randomUUID(),
             itemId,
-            usuarioId: BigInt(req.usuario.id),
+            usuarioId: parseId(req.usuario.id, 'usuarioId'),
             setorAnteriorId: item.setorAtualId,
-            setorNovoId: setorNovoId ? BigInt(setorNovoId) : null,
+            setorNovoId: setorNovoIdValido,
             situacaoAnterior: item.situacaoAtual,
             situacaoNova: situacaoNova ?? null,
             observacao: observacao ?? null,
@@ -426,7 +450,7 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
     const atualizado = await prisma.item.update({
         where: { id: itemId },
         data: {
-            ...(setorNovoId !== undefined ? { setorAtualId: setorNovoId ? BigInt(setorNovoId) : null } : {}),
+            ...(setorNovoId !== undefined ? { setorAtualId: setorNovoIdValido } : {}),
             ...(situacaoNova ? { situacaoAtual: situacaoNova } : {}),
         },
         include: { setorAtual: true },
@@ -452,7 +476,7 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
 // removidos em cascata pelo próprio banco (onDelete: Cascade no
 // schema), não precisa limpar manualmente.
 const excluir = asyncHandler(async (req, res) => {
-    const itemId = BigInt(req.params.id);
+    const itemId = parseId(req.params.id);
 
     const item = await prisma.item.findUnique({ where: { id: itemId }, include: { setorAtual: true } });
     if (!item) {
@@ -487,7 +511,7 @@ const excluirVarios = asyncHandler(async (req, res) => {
         return res.status(400).json({ erro: 'Informe ao menos um item' });
     }
 
-    const ids = itemIds.map((id) => BigInt(id));
+    const ids = itemIds.map((id) => parseId(id, 'itemId'));
 
     // Busca os itens ANTES de excluir — depois do delete não tem mais
     // como saber quais eram, e sem isso o log só dizia "excluiu N
@@ -524,7 +548,7 @@ const excluirVarios = asyncHandler(async (req, res) => {
 // (ou achar) o lote inteiro em que ele entrou.
 const exportarCsv = asyncHandler(async (req, res) => {
     let item = await prisma.item.findUnique({
-        where: { id: BigInt(req.params.id) },
+        where: { id: parseId(req.params.id) },
         include: { setorAtual: true },
     });
 
@@ -534,13 +558,18 @@ const exportarCsv = asyncHandler(async (req, res) => {
 
     // Item sem etiqueta física ainda e sem código: baixar o CSV É a
     // intenção de imprimir agora, então é aqui que o código é gerado
-    // (ver comentário em criar(), acima).
+    // (ver comentário em criar(), acima). Precisa estar dentro de uma
+    // transação — proximoNumeroDisponivel() usa um lock consultivo que
+    // só protege contra concorrência enquanto a transação que o pegou
+    // ainda não terminou (ver utils/codigoGerado.js).
     if (!item.codigo) {
-        const codigo = await proximoNumeroDisponivel(prisma);
-        item = await prisma.item.update({
-            where: { id: item.id },
-            data: { codigo },
-            include: { setorAtual: true },
+        item = await prisma.$transaction(async (tx) => {
+            const codigo = await proximoNumeroDisponivel(tx);
+            return tx.item.update({
+                where: { id: item.id },
+                data: { codigo },
+                include: { setorAtual: true },
+            });
         });
     }
 

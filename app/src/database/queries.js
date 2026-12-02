@@ -71,6 +71,16 @@ export async function limparCacheReferencia() {
     await db.execAsync('DELETE FROM itens; DELETE FROM setores;');
 }
 
+// Repõe TODO o cache de referência de itens a partir da lista vinda
+// do servidor — upsert de quem veio, e remoção de quem não veio mais.
+//
+// ANTES, essa função só fazia upsert: um item excluído no servidor
+// (painel web) nunca era removido do cache local, então continuava
+// aparecendo na lista e sendo bipável no scanner do app PRA SEMPRE,
+// até alguém lembrar de ir em Configurações e forçar reconexão (ver
+// auditoria QA — 02/12/2026). Como "itens" é só um cache (nunca a
+// fonte de verdade — a fila de eventos pendentes é a única coisa que
+// não pode ser apagada), é seguro remover quem sumiu da resposta.
 export async function upsertItens(itens) {
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -100,9 +110,21 @@ export async function upsertItens(itens) {
                 ]
             );
         }
+
+        const idsAtuais = itens.map((item) => String(item.id));
+        if (idsAtuais.length > 0) {
+            const marcadores = idsAtuais.map(() => '?').join(',');
+            await db.runAsync(`DELETE FROM itens WHERE id NOT IN (${marcadores})`, idsAtuais);
+        } else {
+            // Lista vazia do servidor — remove tudo (não dá pra montar
+            // um "NOT IN ()" vazio, SQLite não aceita a lista sem itens).
+            await db.runAsync('DELETE FROM itens');
+        }
     });
 }
 
+// Mesma lógica de upsertItens acima (upsert + remoção de quem sumiu)
+// — ver comentário lá.
 export async function upsertSetores(setores) {
     const db = await getDb();
     await db.withTransactionAsync(async () => {
@@ -116,6 +138,14 @@ export async function upsertSetores(setores) {
                 // só mostrar os dois juntos no seletor do app.
                 [setor.id, setor.nomeCompleto ?? setor.nome]
             );
+        }
+
+        const idsAtuais = setores.map((setor) => setor.id);
+        if (idsAtuais.length > 0) {
+            const marcadores = idsAtuais.map(() => '?').join(',');
+            await db.runAsync(`DELETE FROM setores WHERE id NOT IN (${marcadores})`, idsAtuais);
+        } else {
+            await db.runAsync('DELETE FROM setores');
         }
     });
 }

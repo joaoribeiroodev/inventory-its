@@ -1,5 +1,6 @@
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { parseId } = require('../utils/parseId');
 const { proximoNumeroDisponivel } = require('../utils/codigoGerado');
 const { registrarEvento } = require('../utils/logger');
 
@@ -27,7 +28,7 @@ const listar = asyncHandler(async (req, res) => {
 // já que o histórico sozinho só mostra data/quantidade).
 const buscarPorId = asyncHandler(async (req, res) => {
     const lote = await prisma.loteEtiquetas.findUnique({
-        where: { id: BigInt(req.params.id) },
+        where: { id: parseId(req.params.id) },
         include: {
             usuario: { select: { nome: true } },
             itens: { include: { item: { include: { setorAtual: true } } } },
@@ -53,7 +54,7 @@ const criar = asyncHandler(async (req, res) => {
     const { itemIds, observacao } = req.body;
 
     const itens = itemIds && itemIds.length
-        ? await prisma.item.findMany({ where: { id: { in: itemIds.map(BigInt) }, etiquetaImpressa: false } })
+        ? await prisma.item.findMany({ where: { id: { in: itemIds.map((id) => parseId(id, 'itemId')) }, etiquetaImpressa: false } })
         : await prisma.item.findMany({ where: { etiquetaImpressa: false } });
 
     if (itens.length === 0) {
@@ -105,7 +106,7 @@ const criar = asyncHandler(async (req, res) => {
 // template do P-touch Editor (colunas: codigo,descricao,setor)
 const exportarCsv = asyncHandler(async (req, res) => {
     const lote = await prisma.loteEtiquetas.findUnique({
-        where: { id: BigInt(req.params.id) },
+        where: { id: parseId(req.params.id) },
         include: { itens: { include: { item: { include: { setorAtual: true } } } } },
     });
 
@@ -142,7 +143,7 @@ const exportarCsv = asyncHandler(async (req, res) => {
 // (ex.: um item esquecido, ou um item que precisa ser reimpresso
 // junto com outros), sem precisar gerar um lote novo pra isso.
 const adicionarItens = asyncHandler(async (req, res) => {
-    const loteId = BigInt(req.params.id);
+    const loteId = parseId(req.params.id);
     const { itemIds } = req.body;
 
     if (!itemIds || !itemIds.length) {
@@ -154,7 +155,7 @@ const adicionarItens = asyncHandler(async (req, res) => {
         return res.status(404).json({ erro: 'Lote não encontrado' });
     }
 
-    const idsItens = itemIds.map(BigInt);
+    const idsItens = itemIds.map((id) => parseId(id, 'itemId'));
 
     const atualizado = await prisma.$transaction(async (tx) => {
         // Evita duplicar o vínculo se o item já estiver nesse lote
@@ -194,6 +195,18 @@ const adicionarItens = asyncHandler(async (req, res) => {
             where: { id: loteId },
             data: { quantidadeItens: { increment: novosIds.length } },
         });
+    });
+
+    // Essa ação ficava de fora do Monitoramento — era a única escrita
+    // em todo o backend sem registrarEvento (ver auditoria QA).
+    registrarEvento({
+        nivel: 'sucesso',
+        origem: req.origemCliente,
+        acao: 'adicionar_itens_lote',
+        mensagem: `${req.usuario.nome} adicionou ${idsItens.length} item(ns) ao lote #${loteId}`,
+        usuarioId: req.usuario.id,
+        usuarioNome: req.usuario.nome,
+        rota: `POST /lotes/${req.params.id}/itens`,
     });
 
     res.json(atualizado);

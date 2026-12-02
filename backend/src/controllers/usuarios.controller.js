@@ -1,10 +1,13 @@
 const bcrypt = require('bcryptjs');
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 
 // Todas as rotas deste controller são restritas a admin
 // (ver middleware autorizar('admin') nas rotas)
+
+const PAPEIS_VALIDOS = ['admin', 'cadastrador', 'operador'];
 
 const listar = asyncHandler(async (req, res) => {
     const usuarios = await prisma.usuario.findMany({
@@ -19,6 +22,12 @@ const criar = asyncHandler(async (req, res) => {
 
     if (!nome || !nomeDeUsuario || !email || !senha) {
         return res.status(400).json({ erro: 'Nome, usuário, email e senha são obrigatórios' });
+    }
+    if (senha.length < 6) {
+        return res.status(400).json({ erro: 'A senha precisa ter pelo menos 6 caracteres' });
+    }
+    if (papel !== undefined && !PAPEIS_VALIDOS.includes(papel)) {
+        return res.status(400).json({ erro: 'Papel inválido' });
     }
 
     const senhaHash = await bcrypt.hash(senha, 10);
@@ -65,6 +74,34 @@ const criar = asyncHandler(async (req, res) => {
 
 const atualizar = asyncHandler(async (req, res) => {
     const { nome, usuario: nomeDeUsuario, papel, ativo, senha } = req.body;
+    const alvoId = parseId(req.params.id);
+
+    if (papel !== undefined && !PAPEIS_VALIDOS.includes(papel)) {
+        return res.status(400).json({ erro: 'Papel inválido' });
+    }
+    if (senha && senha.length < 6) {
+        return res.status(400).json({ erro: 'A senha precisa ter pelo menos 6 caracteres' });
+    }
+
+    // Trava de segurança: impede desativar ou rebaixar o ÚLTIMO admin
+    // ativo do sistema — sem essa checagem, um clique errado (não
+    // existe confirmação nessa ação no painel) deixava o sistema sem
+    // ninguém com acesso administrativo, sem ninguém pra reverter.
+    const vaiDesativar = ativo === false;
+    const vaiRebaixar = papel !== undefined && papel !== 'admin';
+    if (vaiDesativar || vaiRebaixar) {
+        const alvoAtual = await prisma.usuario.findUnique({ where: { id: alvoId } });
+        if (alvoAtual?.papel === 'admin' && alvoAtual.ativo) {
+            const outrosAdminsAtivos = await prisma.usuario.count({
+                where: { papel: 'admin', ativo: true, id: { not: alvoId } },
+            });
+            if (outrosAdminsAtivos === 0) {
+                return res.status(400).json({
+                    erro: 'Não é possível desativar ou rebaixar o único administrador ativo do sistema.',
+                });
+            }
+        }
+    }
 
     const dados = {
         ...(nome !== undefined ? { nome } : {}),
@@ -80,7 +117,7 @@ const atualizar = asyncHandler(async (req, res) => {
     let usuario;
     try {
         usuario = await prisma.usuario.update({
-            where: { id: BigInt(req.params.id) },
+            where: { id: alvoId },
             data: dados,
             select: { id: true, nome: true, usuario: true, email: true, papel: true, ativo: true },
         });

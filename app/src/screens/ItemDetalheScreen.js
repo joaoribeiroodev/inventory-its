@@ -29,6 +29,7 @@ export default function ItemDetalheScreen({ route, navigation }) {
     const podeEditar = usuario?.papel === 'admin' || usuario?.papel === 'cadastrador';
 
     const [item, setItem] = useState(null);
+    const [carregando, setCarregando] = useState(true);
     const [setores, setSetores] = useState([]);
     const [setorSelecionado, setSetorSelecionado] = useState(null);
     const [situacaoSelecionada, setSituacaoSelecionada] = useState(null);
@@ -44,15 +45,36 @@ export default function ItemDetalheScreen({ route, navigation }) {
         (async () => {
             const itemAtual = await buscarItemPorId(id);
             const setoresLocais = await listarSetoresLocais();
-            setItem(itemAtual);
+            setItem(itemAtual ?? null);
             setSetores(setoresLocais);
             setSituacaoSelecionada(itemAtual?.situacao_atual);
             const setorAtual = setoresLocais.find((s) => s.nome === itemAtual?.setor_atual);
             setSetorSelecionado(setorAtual?.id ?? null);
+            setCarregando(false);
         })();
     }, [id]);
 
-    if (!item) return <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />;
+    if (carregando) return <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />;
+
+    // Item não existe mais no cache local — provavelmente foi excluído
+    // no servidor e o cache já sincronizou essa remoção (ver
+    // upsertItens em database/queries.js), ou o id é inválido. ANTES,
+    // isso deixava a tela girando um spinner pra sempre, sem nenhuma
+    // mensagem nem jeito de voltar (ver auditoria QA — 02/12/2026).
+    if (!item) {
+        return (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, backgroundColor: colors.bg }}>
+                <Text style={{ ...typography.title, textAlign: 'center', marginBottom: spacing.sm }}>
+                    Item não encontrado
+                </Text>
+                <Text style={{ ...typography.body, color: colors.textMuted, textAlign: 'center', marginBottom: spacing.lg }}>
+                    Esse item não está mais no cache local do aparelho — pode ter sido excluído, ou o
+                    cache ainda não sincronizou. Tente sincronizar na tela de Configurações.
+                </Text>
+                <Botao titulo="Voltar" variante="secondary" onPress={() => navigation.goBack()} />
+            </View>
+        );
+    }
 
     async function registrarMovimentacao() {
         setSalvando(true);

@@ -1,5 +1,6 @@
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 const { rotuloTerminal, nomeCompletoSetor, ROTULOS_TERMINAL } = require('../utils/terminal');
 
@@ -23,7 +24,9 @@ const criar = asyncHandler(async (req, res) => {
     const { terminal, nome, descricao } = req.body;
     if (!nome) return res.status(400).json({ erro: 'Nome é obrigatório' });
     if (!terminal || !TERMINAIS_VALIDOS.includes(terminal)) {
-        return res.status(400).json({ erro: 'Terminal é obrigatório (São Joaquim ou Bom Despacho)' });
+        return res.status(400).json({
+            erro: `Terminal é obrigatório (${TERMINAIS_VALIDOS.map(rotuloTerminal).join(', ')})`,
+        });
     }
 
     const setor = await prisma.setor.create({ data: { terminal, nome, descricao: descricao ?? null } });
@@ -49,7 +52,7 @@ const atualizar = asyncHandler(async (req, res) => {
     }
 
     const setor = await prisma.setor.update({
-        where: { id: BigInt(req.params.id) },
+        where: { id: parseId(req.params.id) },
         data: {
             ...(terminal !== undefined ? { terminal } : {}),
             ...(nome !== undefined ? { nome } : {}),
@@ -77,7 +80,7 @@ const atualizar = asyncHandler(async (req, res) => {
 // pra outro setor antes (ou editar/inativar o setor, se é só pra
 // parar de usar, sem apagar o histórico).
 const excluir = asyncHandler(async (req, res) => {
-    const setorId = BigInt(req.params.id);
+    const setorId = parseId(req.params.id);
 
     const setor = await prisma.setor.findUnique({ where: { id: setorId } });
     if (!setor) {

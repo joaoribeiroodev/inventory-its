@@ -31,6 +31,41 @@ function errorHandler(err, req, res, next) {
         });
     }
 
+    // Registro não encontrado (ex: PUT/DELETE num id que já foi
+    // excluído por outra pessoa nesse meio-tempo) — sem isso virava
+    // 500 genérico em vez de um 404 que a tela sabe mostrar.
+    if (err.code === 'P2025') {
+        const mensagem = 'Registro não encontrado';
+        registrarEvento({
+            nivel: 'aviso',
+            origem: 'backend',
+            acao: 'registro_nao_encontrado',
+            mensagem: `${req.method} ${req.originalUrl} — ${mensagem}`,
+            usuarioId: req.usuario?.id,
+            usuarioNome: req.usuario?.nome,
+            rota: `${req.method} ${req.originalUrl}`,
+        });
+        return res.status(404).json({ erro: mensagem });
+    }
+
+    // Violação de chave estrangeira (ex: setorNovoId/setorInicialId
+    // apontando pra um setor que já foi excluído) — sem isso virava
+    // 500 genérico em vez de um 400 explicando o que houve.
+    if (err.code === 'P2003') {
+        const mensagem = 'Referência inválida: um dos itens relacionados (setor, usuário etc.) não existe mais';
+        registrarEvento({
+            nivel: 'erro',
+            origem: 'backend',
+            acao: 'violacao_referencia',
+            mensagem: `${req.method} ${req.originalUrl} — ${mensagem} (${err.meta?.field_name ?? ''})`,
+            detalhes: err.stack,
+            usuarioId: req.usuario?.id,
+            usuarioNome: req.usuario?.nome,
+            rota: `${req.method} ${req.originalUrl}`,
+        });
+        return res.status(400).json({ erro: mensagem });
+    }
+
     const status = err.status || 500;
     const mensagem = err.status ? err.message : 'Erro interno do servidor';
 

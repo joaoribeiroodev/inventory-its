@@ -13,7 +13,21 @@ const { errorHandler } = require('./middlewares/errorHandler');
 
 const app = express();
 
-app.use(cors());
+// Lista de origens permitidas pro painel web, via variável de
+// ambiente (CORS_ORIGINS="https://painel.exemplo.com,http://localhost:3000").
+// Sem essa variável configurada, mantém o comportamento antigo
+// (qualquer origem) só por segurança/compatibilidade — mas isso
+// precisa ser configurado em produção (ver DEPLOY.md): hoje qualquer
+// site na internet pode chamar a API a partir do navegador de
+// alguém, inclusive o endpoint público POST /logs (ver
+// auditoria QA — 02/12/2026). O app mobile nativo não é afetado por
+// CORS de jeito nenhum (CORS é regra de navegador).
+const origensPermitidas = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((origem) => origem.trim())
+    .filter(Boolean);
+
+app.use(cors(origensPermitidas.length > 0 ? { origin: origensPermitidas } : {}));
 app.use(express.json());
 
 // O painel web e o app mobile mandam esse header em toda chamada
