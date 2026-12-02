@@ -64,6 +64,23 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN}
+      # Sem isso, "npm run seed" (ver DEPLOY.md passo 4) ignora o que
+      # está no .env e cai sempre no admin de desenvolvimento
+      # hardcoded em prisma/seed.js — confirmado rodando o stack
+      # inteiro de ponta a ponta (02/12/2026): mesmo com SEED_ADMIN_*
+      # preenchido no .env, o admin criado continuava sendo
+      # "tisalvador"/"tisalvador@26" porque essas variáveis nunca
+      # chegavam no container.
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL}
+      SEED_ADMIN_USUARIO: ${SEED_ADMIN_USUARIO}
+      SEED_ADMIN_SENHA: ${SEED_ADMIN_SENHA}
+      SEED_ADMIN_NOME: ${SEED_ADMIN_NOME}
+      # CORS_ORIGINS (opcional): lista de origens separadas por vírgula
+      # que podem chamar a API (ver backend/src/app.js). Deixar vazio
+      # mantém o comportamento permissivo de hoje — razoável aqui
+      # porque esse setup já só é alcançável de dentro da rede local
+      # (ver seção 6 do DEPLOY.md sobre firewall).
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
       - "${API_PORT}:${API_PORT}"
     networks:
