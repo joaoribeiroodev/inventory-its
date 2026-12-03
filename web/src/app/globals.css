@@ -1044,6 +1044,13 @@ tbody tr:hover {
     margin-top: 8px;
 }
 
+/* Modal maior pra foto ampliada (ver FotoCard em itens/[id]/page.js) —
+   o modal-card padrão (440px) é estreito demais pra servir de
+   visualização detalhada de uma evidência/prova fotográfica. */
+.modal-card-foto {
+    max-width: 720px;
+}
+
 .seletor-busca-opcao:hover {
     background: var(--color-bg-muted, #f3f4f6);
 }
@@ -1305,6 +1312,21 @@ tbody tr:hover {
     height: 100%;
     object-fit: cover;
     display: block;
+}
+
+/* Botão "invisível" que envolve a foto só pra abrir a visualização
+   ampliada (ver FotoCard) — sem chrome de botão, cobrindo o card
+   inteiro, sem atrapalhar o X de excluir, que fica por cima. */
+.foto-card-ampliar {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+    cursor: zoom-in;
 }
 
 .foto-card-excluir {

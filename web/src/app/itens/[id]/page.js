@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import CapturaFoto from '../../../components/CapturaFoto';
+import Modal from '../../../components/Modal';
 import ProtectedRoute from '../../../components/ProtectedRoute';
 import SeletorBusca from '../../../components/SeletorBusca';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -44,6 +45,13 @@ function DetalheDoItem() {
     const [terminal, setTerminal] = useState('');
     const [excluindo, setExcluindo] = useState(false);
     const [enviandoFoto, setEnviandoFoto] = useState(false);
+    // Camada extra de proteção pra foto de evidência: ampliar é só
+    // visualização (abre um modal com a imagem grande); excluir passa
+    // por uma confirmação de verdade, mostrando a própria foto, em vez
+    // de deletar na hora do clique no X — ver FotoCard mais abaixo.
+    const [fotoAmpliada, setFotoAmpliada] = useState(null);
+    const [fotoParaExcluir, setFotoParaExcluir] = useState(null);
+    const [excluindoFoto, setExcluindoFoto] = useState(false);
 
     const [editandoMovimentacao, setEditandoMovimentacao] = useState(false);
     const [departamentoSelecionado, setDepartamentoSelecionado] = useState('');
@@ -155,15 +163,27 @@ function DetalheDoItem() {
         enviarArquivoFoto(arquivo);
     }
 
-    async function handleExcluirFoto(foto) {
-        const confirmou = window.confirm('Excluir essa foto? Essa ação não pode ser desfeita.');
-        if (!confirmou) return;
+    // Só abre a confirmação — a exclusão de fato só acontece se a
+    // pessoa confirmar no modal (ver confirmarExclusaoFoto), que mostra
+    // a própria foto pra deixar claro o que está prestes a ser
+    // apagado. Evita perder a única prova/evidência de um item por um
+    // clique sem querer no X.
+    function pedirExclusaoFoto(foto) {
+        setFotoParaExcluir(foto);
+    }
+
+    async function confirmarExclusaoFoto() {
+        if (!fotoParaExcluir) return;
+        setExcluindoFoto(true);
         try {
-            await api.excluirFoto(foto.id);
+            await api.excluirFoto(fotoParaExcluir.id);
+            setFotoParaExcluir(null);
             await carregar();
             toast.sucesso('Foto excluída com sucesso.');
         } catch (err) {
             toast.erro(`Não foi possível excluir a foto: ${err.message}`);
+        } finally {
+            setExcluindoFoto(false);
         }
     }
 
@@ -315,7 +335,7 @@ function DetalheDoItem() {
                 </p>
                 <div className="fotos-grid" style={{ marginTop: 12 }}>
                     {fotosCadastro.map((f) => (
-                        <FotoCard key={f.id} foto={f} urlBase={api.urlFoto} onExcluir={handleExcluirFoto} />
+                        <FotoCard key={f.id} foto={f} urlBase={api.urlFoto} onAmpliar={setFotoAmpliada} onPedirExclusao={pedirExclusaoFoto} />
                     ))}
                     <label className="foto-upload-tile">
                         {enviandoFoto ? 'Enviando...' : '+ Adicionar foto'}
@@ -338,7 +358,7 @@ function DetalheDoItem() {
                         <h2 style={{ marginTop: 24 }}>Fotos de confirmação (auditoria)</h2>
                         <div className="fotos-grid" style={{ marginTop: 12 }}>
                             {fotosConfirmacao.map((f) => (
-                                <FotoCard key={f.id} foto={f} urlBase={api.urlFoto} onExcluir={handleExcluirFoto} />
+                                <FotoCard key={f.id} foto={f} urlBase={api.urlFoto} onAmpliar={setFotoAmpliada} onPedirExclusao={pedirExclusaoFoto} />
                             ))}
                         </div>
                     </>
@@ -379,15 +399,65 @@ function DetalheDoItem() {
                     </div>
                 </div>
             )}
+
+            <Modal
+                titulo="Visualizar foto"
+                aberto={!!fotoAmpliada}
+                onFechar={() => setFotoAmpliada(null)}
+                className="modal-card-foto"
+            >
+                {fotoAmpliada && (
+                    <img
+                        src={api.urlFoto(fotoAmpliada.url)}
+                        alt=""
+                        style={{ width: '100%', maxHeight: '75vh', objectFit: 'contain', display: 'block', borderRadius: 8 }}
+                    />
+                )}
+            </Modal>
+
+            <Modal
+                titulo="Excluir foto"
+                aberto={!!fotoParaExcluir}
+                onFechar={() => (excluindoFoto ? null : setFotoParaExcluir(null))}
+            >
+                {fotoParaExcluir && (
+                    <>
+                        <img
+                            src={api.urlFoto(fotoParaExcluir.url)}
+                            alt=""
+                            style={{ width: '100%', maxHeight: 280, objectFit: 'contain', display: 'block', margin: '0 auto 16px', borderRadius: 8 }}
+                        />
+                        <p className="form-hint" style={{ marginBottom: 0 }}>
+                            Tem certeza que quer excluir essa foto? Se for a única evidência desse item,
+                            essa prova se perde — essa ação não pode ser desfeita.
+                        </p>
+                        <div className="modal-actions" style={{ justifyContent: 'flex-end' }}>
+                            <button className="btn btn-secondary" onClick={() => setFotoParaExcluir(null)} disabled={excluindoFoto}>
+                                Cancelar
+                            </button>
+                            <button className="btn btn-danger" onClick={confirmarExclusaoFoto} disabled={excluindoFoto}>
+                                {excluindoFoto ? 'Excluindo...' : 'Excluir foto'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </Modal>
         </div>
     );
 }
 
-function FotoCard({ foto, urlBase, onExcluir }) {
+function FotoCard({ foto, urlBase, onAmpliar, onPedirExclusao }) {
     return (
         <div className="foto-card">
-            <img src={urlBase(foto.url)} alt="" />
-            <button type="button" className="foto-card-excluir" onClick={() => onExcluir(foto)} aria-label="Excluir foto">
+            <button
+                type="button"
+                className="foto-card-ampliar"
+                onClick={() => onAmpliar(foto)}
+                aria-label="Ampliar foto"
+            >
+                <img src={urlBase(foto.url)} alt="" />
+            </button>
+            <button type="button" className="foto-card-excluir" onClick={() => onPedirExclusao(foto)} aria-label="Excluir foto">
                 ×
             </button>
         </div>
