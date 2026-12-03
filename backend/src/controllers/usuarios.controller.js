@@ -18,6 +18,16 @@ const { ROTULOS_TERMINAL } = require('../utils/terminal');
 //   operador    -> um ou mais departamentos, só operacional
 const PAPEIS_VALIDOS = ['admin', 'gerencia', 'supervisor', 'encarregado', 'operador'];
 const TERMINAIS_VALIDOS = Object.keys(ROTULOS_TERMINAL);
+// Rótulos legíveis do papel — usados só para compor a mensagem de log
+// de atualizar_usuario (ver mais abaixo); o espelho no frontend é
+// web/src/app/usuarios/page.js.
+const ROTULOS_PAPEL = {
+    admin: 'Admin (TI)',
+    gerencia: 'Gerência',
+    supervisor: 'Supervisor(a)',
+    encarregado: 'Encarregado(a)',
+    operador: 'Operador(a)',
+};
 // Papéis que precisam de pelo menos um departamento atribuído — só
 // admin tem visão global pelo papel (ver usuarios_departamentos no
 // schema: só admin não ganha linha lá). Gerência mudou em
@@ -170,11 +180,21 @@ const atualizar = asyncHandler(async (req, res) => {
     // ativo do sistema — sem essa checagem, um clique errado (não
     // existe confirmação nessa ação no painel) deixava o sistema sem
     // ninguém com acesso administrativo, sem ninguém pra reverter.
+    // Estado anterior do usuário — buscado sempre (não só na trava de
+    // admin abaixo) porque também é usado para compor, no log, uma
+    // mensagem que descreve exatamente o que mudou (ver registrarEvento
+    // no fim da função): sem isso, qualquer PUT virava a mesma frase
+    // genérica "atualizou o usuário", mesmo para ações bem diferentes
+    // como desativar x reativar.
+    const alvoAntes = await prisma.usuario.findUnique({
+        where: { id: alvoId },
+        include: { departamentos: { select: { departamentoId: true } } },
+    });
+
     const vaiDesativar = ativo === false;
     const vaiRebaixar = papel !== undefined && papel !== 'admin';
     if (vaiDesativar || vaiRebaixar) {
-        const alvoAtual = await prisma.usuario.findUnique({ where: { id: alvoId } });
-        if (alvoAtual?.papel === 'admin' && alvoAtual.ativo) {
+        if (alvoAntes?.papel === 'admin' && alvoAntes.ativo) {
             const outrosAdminsAtivos = await prisma.usuario.count({
                 where: { papel: 'admin', ativo: true, id: { not: alvoId } },
             });
@@ -238,11 +258,51 @@ const atualizar = asyncHandler(async (req, res) => {
         throw err;
     }
 
+    // Monta uma descrição específica do que mudou, comparando o que
+    // veio no body com o estado anterior (alvoAntes) — em vez de uma
+    // frase genérica igual para qualquer PUT, o log passa a distinguir
+    // por exemplo "desativou o acesso" de "reativou o acesso".
+    const mudancas = [];
+    if (ativo !== undefined && alvoAntes && ativo !== alvoAntes.ativo) {
+        mudancas.push(ativo ? 'reativou o acesso' : 'desativou o acesso');
+    }
+    if (papel !== undefined && alvoAntes && papel !== alvoAntes.papel) {
+        const papelAntes = ROTULOS_PAPEL[alvoAntes.papel] ?? alvoAntes.papel;
+        const papelDepois = ROTULOS_PAPEL[papel] ?? papel;
+        mudancas.push(`mudou o papel de ${papelAntes} para ${papelDepois}`);
+    }
+    if (terminal !== undefined && alvoAntes && terminal !== alvoAntes.terminal) {
+        const terminalAntes = ROTULOS_TERMINAL[alvoAntes.terminal] ?? (alvoAntes.terminal ?? 'não definido');
+        const terminalDepois = ROTULOS_TERMINAL[terminal] ?? terminal;
+        mudancas.push(`mudou o terminal de ${terminalAntes} para ${terminalDepois}`);
+    }
+    if (nomeDeUsuario !== undefined && alvoAntes) {
+        const novoLogin = nomeDeUsuario.trim() || null;
+        if (novoLogin !== alvoAntes.usuario) mudancas.push('alterou o login');
+    }
+    if (matricula !== undefined && alvoAntes) {
+        const novaMatricula = matricula?.trim() || null;
+        if (novaMatricula !== alvoAntes.matricula) mudancas.push('alterou a matrícula');
+    }
+    if (nome !== undefined && alvoAntes && nome !== alvoAntes.nome) {
+        mudancas.push('alterou o nome');
+    }
+    if (idsDepartamentos !== undefined && alvoAntes) {
+        const antesIds = (alvoAntes.departamentos ?? []).map((d) => d.departamentoId).sort((a, b) => a - b);
+        const depoisIds = [...idsDepartamentos].sort((a, b) => a - b);
+        const mudouDepartamentos = antesIds.length !== depoisIds.length
+            || antesIds.some((id, i) => id !== depoisIds[i]);
+        if (mudouDepartamentos) mudancas.push('alterou os departamentos');
+    }
+    if (senha) mudancas.push('redefiniu a senha');
+
+    const descricaoMudancas = mudancas.length > 0 ? `: ${mudancas.join('; ')}` : '';
+
     registrarEvento({
         nivel: 'sucesso',
         origem: req.origemCliente,
         acao: 'atualizar_usuario',
-        mensagem: `${req.usuario.nome} atualizou o usuário "${usuario.nome}"${senha ? ' (incluindo senha)' : ''}`,
+        mensagem: `${req.usuario.nome} atualizou o usuário "${usuario.nome}"${descricaoMudancas}`,
         usuarioId: req.usuario.id,
         usuarioNome: req.usuario.nome,
         rota: `PUT /usuarios/${req.params.id}`,
