@@ -284,6 +284,9 @@ cat backend/prisma/migrations-manuais/00X_nome-da-migracao.sql | \
 - `005_matricula_usuario.sql` — adiciona a coluna `matricula` em
   `usuarios` (opcional, única quando preenchida). Idempotente — pode
   rodar de novo sem erro se já tiver sido aplicada.
+- `006_terminal_item.sql` — adiciona a coluna `terminal` em `itens`
+  (opcional, mesmo enum `Terminal` de `usuarios`). Idempotente — pode
+  rodar de novo sem erro se já tiver sido aplicada.
 
 ## Troubleshooting rápido
 

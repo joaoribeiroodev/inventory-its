@@ -14,6 +14,13 @@ const ROTULOS_SITUACAO = {
     ruim: 'Ruim',
 };
 
+// Mesmo enum Terminal do cadastro de usuário (ver backend/prisma/schema.prisma)
+const ROTULOS_TERMINAL = {
+    sao_joaquim: 'São Joaquim',
+    bom_despacho: 'Bom Despacho',
+    ferry_boat: 'Ferry Boat',
+};
+
 export default function ItemDetalhePage() {
     return (
         <ProtectedRoute>
@@ -34,6 +41,7 @@ function DetalheDoItem() {
     const [descricao, setDescricao] = useState('');
     const [categoria, setCategoria] = useState('');
     const [observacoes, setObservacoes] = useState('');
+    const [terminal, setTerminal] = useState('');
     const [excluindo, setExcluindo] = useState(false);
     const [enviandoFoto, setEnviandoFoto] = useState(false);
 
@@ -54,6 +62,7 @@ function DetalheDoItem() {
         setDescricao(itemAtual.descricao);
         setCategoria(itemAtual.categoria ?? '');
         setObservacoes(itemAtual.observacoes ?? '');
+        setTerminal(itemAtual.terminal ?? '');
         setDepartamentoSelecionado(itemAtual.departamentoId ? String(itemAtual.departamentoId) : '');
         setLocalizacaoSelecionada(itemAtual.localizacaoFisica ?? '');
         setSituacaoSelecionada(itemAtual.situacaoAtual ?? 'bom');
@@ -71,6 +80,7 @@ function DetalheDoItem() {
                 descricao,
                 categoria: categoria || null,
                 observacoes: observacoes.trim() || null,
+                terminal: terminal || null,
             });
             setEditando(false);
             await carregar();
@@ -177,6 +187,15 @@ function DetalheDoItem() {
                                     placeholder="Qualquer nota adicional sobre o item"
                                 />
                             </div>
+                            <div className="form-group">
+                                <label className="form-label">Terminal</label>
+                                <select className="form-control" value={terminal} onChange={(e) => setTerminal(e.target.value)}>
+                                    <option value="">—</option>
+                                    {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
+                                        <option key={valor} value={valor}>{rotulo}</option>
+                                    ))}
+                                </select>
+                            </div>
                             <div style={{ display: 'flex', gap: 8 }}>
                                 <button className="btn btn-primary" onClick={salvarEdicao}>Salvar</button>
                                 <button className="btn btn-secondary" onClick={() => setEditando(false)}>Cancelar</button>
@@ -255,6 +274,10 @@ function DetalheDoItem() {
                         <div className="info-row">
                             <div className="info-row-label">Departamento</div>
                             <div className="info-row-value">{item.departamento?.nome ?? '—'}</div>
+                        </div>
+                        <div className="info-row">
+                            <div className="info-row-label">Terminal</div>
+                            <div className="info-row-value">{ROTULOS_TERMINAL[item.terminal] ?? '—'}</div>
                         </div>
                         <div className="info-row">
                             <div className="info-row-label">Localização física</div>

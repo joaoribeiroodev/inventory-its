@@ -83,6 +83,7 @@ CREATE TABLE itens (
     categoria character varying(100),
     observacoes text,
     departamento_id bigint NOT NULL REFERENCES departamentos(id),
+    terminal "Terminal",
     localizacao_fisica character varying(255),
     situacao_atual "Situacao" NOT NULL DEFAULT 'bom',
     criado_por bigint REFERENCES usuarios(id) ON DELETE SET NULL,

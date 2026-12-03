@@ -5,6 +5,9 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 const { filtroDepartamento, podeOperarDepartamento } = require('../utils/escopoAcesso');
+const { ROTULOS_TERMINAL } = require('../utils/terminal');
+
+const TERMINAIS_VALIDOS = Object.keys(ROTULOS_TERMINAL);
 
 // Reformulação 02/12/2026 (ver backend/prisma/schema.prisma):
 //  - "codigo"/"numeroEtiqueta"/"patrimonioDuplicado"/"etiquetaImpressa"
@@ -84,6 +87,7 @@ const exportarXlsx = asyncHandler(async (req, res) => {
         { header: 'Descrição', key: 'descricao', width: 40 },
         { header: 'Categoria', key: 'categoria', width: 20 },
         { header: 'Departamento', key: 'departamento', width: 24 },
+        { header: 'Terminal', key: 'terminal', width: 18 },
         { header: 'Localização física', key: 'localizacao', width: 28 },
         { header: 'Observações', key: 'observacoes', width: 30 },
         { header: 'Situação', key: 'situacao', width: 18 },
@@ -95,6 +99,7 @@ const exportarXlsx = asyncHandler(async (req, res) => {
             descricao: item.descricao,
             categoria: item.categoria ?? '',
             departamento: item.departamento?.nome ?? '',
+            terminal: ROTULOS_TERMINAL[item.terminal] ?? '',
             localizacao: item.localizacaoFisica ?? '',
             observacoes: item.observacoes ?? '',
             situacao: ROTULOS_SITUACAO[item.situacaoAtual] ?? item.situacaoAtual,
@@ -225,7 +230,7 @@ const listarHistorico = asyncHandler(async (req, res) => {
 // não tem acesso global só pode cadastrar dentro do(s) seu(s)
 // departamento(s)).
 const criar = asyncHandler(async (req, res) => {
-    const { descricao, categoria, observacoes, departamentoId, localizacaoFisica, situacaoInicial } = req.body;
+    const { descricao, categoria, observacoes, departamentoId, terminal, localizacaoFisica, situacaoInicial } = req.body;
 
     if (!descricao) {
         return res.status(400).json({ erro: 'Descrição é obrigatória' });
@@ -235,6 +240,9 @@ const criar = asyncHandler(async (req, res) => {
     }
     if (situacaoInicial && !SITUACOES_VALIDAS.includes(situacaoInicial)) {
         return res.status(400).json({ erro: 'Situação inválida' });
+    }
+    if (terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
+        return res.status(400).json({ erro: 'Terminal inválido' });
     }
 
     const departamentoIdValido = parseId(departamentoId, 'departamentoId');
@@ -253,6 +261,7 @@ const criar = asyncHandler(async (req, res) => {
             categoria: categoria ?? null,
             observacoes: observacoes ?? null,
             departamentoId: departamentoIdValido,
+            terminal: terminal || null,
             localizacaoFisica: localizacaoFisica?.trim() || null,
             situacaoAtual: situacaoInicial ?? 'bom',
             criadoPor: parseId(req.usuario.id, 'usuarioId'),
@@ -277,8 +286,12 @@ const criar = asyncHandler(async (req, res) => {
 // passa pela fila de eventos offline (ver decisão de arquitetura:
 // sem mecanismo de resolução de conflito para esse tipo de edição).
 const atualizar = asyncHandler(async (req, res) => {
-    const { descricao, categoria, observacoes, localizacaoFisica } = req.body;
+    const { descricao, categoria, observacoes, terminal, localizacaoFisica } = req.body;
     const itemId = parseId(req.params.id);
+
+    if (terminal !== undefined && terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
+        return res.status(400).json({ erro: 'Terminal inválido' });
+    }
 
     const atual = await prisma.item.findUnique({ where: { id: itemId } });
     if (!atual) {
@@ -294,6 +307,7 @@ const atualizar = asyncHandler(async (req, res) => {
             ...(descricao !== undefined ? { descricao } : {}),
             ...(categoria !== undefined ? { categoria } : {}),
             ...(observacoes !== undefined ? { observacoes } : {}),
+            ...(terminal !== undefined ? { terminal: terminal || null } : {}),
             ...(localizacaoFisica !== undefined ? { localizacaoFisica: localizacaoFisica?.trim() || null } : {}),
         },
         include: { departamento: true },

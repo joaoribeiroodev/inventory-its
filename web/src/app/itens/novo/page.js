@@ -5,8 +5,16 @@ import { useRouter } from 'next/navigation';
 import CapturaFoto from '../../../components/CapturaFoto';
 import ProtectedRoute from '../../../components/ProtectedRoute';
 import SeletorBusca from '../../../components/SeletorBusca';
+import { useAuth } from '../../../contexts/AuthContext';
 import { useToast } from '../../../contexts/ToastContext';
 import { api } from '../../../services/api';
+
+// Mesmo enum Terminal do cadastro de usuário (ver backend/prisma/schema.prisma)
+const ROTULOS_TERMINAL = {
+    sao_joaquim: 'São Joaquim',
+    bom_despacho: 'Bom Despacho',
+    ferry_boat: 'Ferry Boat',
+};
 
 export default function NovoItemPage() {
     return (
@@ -19,10 +27,14 @@ export default function NovoItemPage() {
 function FormularioNovoItem() {
     const router = useRouter();
     const toast = useToast();
+    const { usuario } = useAuth();
 
     const [descricao, setDescricao] = useState('');
     const [categoria, setCategoria] = useState('');
     const [observacoes, setObservacoes] = useState('');
+    // Pré-preenchido com o terminal de onde o usuário logado foi
+    // cadastrado — ele pode trocar se o item nascer em outro terminal.
+    const [terminal, setTerminal] = useState(usuario?.terminal ?? 'sao_joaquim');
     const [localizacaoFisica, setLocalizacaoFisica] = useState('');
     const [departamentos, setDepartamentos] = useState([]);
     const [departamentoId, setDepartamentoId] = useState('');
@@ -32,6 +44,14 @@ function FormularioNovoItem() {
     const [erro, setErro] = useState(null);
     const [salvando, setSalvando] = useState(false);
     const fileInputRef = useRef(null);
+
+    useEffect(() => {
+        // AuthContext carrega o usuário de forma assíncrona (localStorage);
+        // assim que ele estiver disponível, pré-preenche o terminal com o
+        // dele, caso o campo ainda esteja no valor padrão inicial.
+        if (usuario?.terminal) setTerminal(usuario.terminal);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [usuario]);
 
     useEffect(() => {
         api.listarDepartamentos().then((lista) => {
@@ -75,6 +95,7 @@ function FormularioNovoItem() {
                 categoria: categoria || null,
                 observacoes: observacoes.trim() || null,
                 departamentoId,
+                terminal: terminal || null,
                 localizacaoFisica: localizacaoFisica.trim() || null,
                 situacaoInicial,
             });
@@ -135,6 +156,16 @@ function FormularioNovoItem() {
                             vê-lo e operá-lo, de acordo com o papel de cada usuário. Só aparecem aqui
                             os departamentos aos quais você tem acesso.
                         </p>
+                    </div>
+
+                    <div className="form-group">
+                        <label className="form-label">Terminal</label>
+                        <select className="form-control" value={terminal} onChange={(e) => setTerminal(e.target.value)}>
+                            {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
+                                <option key={valor} value={valor}>{rotulo}</option>
+                            ))}
+                        </select>
+                        <p className="form-hint">Já vem com o terminal do seu usuário — troque se o item nascer em outro.</p>
                     </div>
 
                     <div className="form-group">

@@ -167,10 +167,18 @@ model Item {
   // middleware de autorização). Obrigatório.
   departamentoId BigInt @map("departamento_id")
 
+  // Terminal onde o item está (mesmo enum do terminal do usuário,
+  // ver acima) — campo estruturado, pensado pra filtrar/relatar por
+  // terminal. Pré-preenchido no cadastro com o terminal do usuário
+  // logado, mas pode ser alterado (ex. item que já nasce em outro
+  // terminal). Opcional pra não quebrar itens já cadastrados antes
+  // dessa adição.
+  terminal Terminal? @map("terminal")
+
   // Onde o item está DE VERDADE, fisicamente — texto livre (ex.
-  // "Bom Despacho — Sala CCO — 2º andar"), no lugar do antigo
-  // Terminal+Setor estruturado. Opcional porque nem todo cadastro
-  // precisa disso no momento da criação.
+  // "Sala CCO — 2º andar"), complementar ao terminal acima pra
+  // detalhar o local dentro dele. Opcional porque nem todo cadastro
+  // precisa desse nível de detalhe no momento da criação.
   localizacaoFisica String? @map("localizacao_fisica") @db.VarChar(255)
 
   situacaoAtual Situacao @default(bom) @map("situacao_atual")
