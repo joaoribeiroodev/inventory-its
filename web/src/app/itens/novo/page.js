@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import CapturaFoto from '../../../components/CapturaFoto';
 import ProtectedRoute from '../../../components/ProtectedRoute';
@@ -31,6 +31,7 @@ function FormularioNovoItem() {
     const [previewFoto, setPreviewFoto] = useState(null);
     const [erro, setErro] = useState(null);
     const [salvando, setSalvando] = useState(false);
+    const fileInputRef = useRef(null);
 
     useEffect(() => {
         api.listarDepartamentos().then((lista) => {
@@ -42,12 +43,20 @@ function FormularioNovoItem() {
     }, []);
 
     function definirFoto(arquivo) {
+        setPreviewFoto((atual) => {
+            if (atual) URL.revokeObjectURL(atual);
+            return arquivo ? URL.createObjectURL(arquivo) : null;
+        });
         setFoto(arquivo);
-        setPreviewFoto(arquivo ? URL.createObjectURL(arquivo) : null);
     }
 
     function handleFotoChange(e) {
         definirFoto(e.target.files?.[0] ?? null);
+    }
+
+    function removerFoto() {
+        definirFoto(null);
+        if (fileInputRef.current) fileInputRef.current.value = '';
     }
 
     async function handleSubmit(e) {
@@ -161,7 +170,7 @@ function FormularioNovoItem() {
                     <div className="form-group">
                         <label className="form-label">Foto de cadastro (opcional)</label>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                            <input className="form-control" style={{ flex: '1 1 200px' }} type="file" accept="image/*" capture="environment" onChange={handleFotoChange} />
+                            <input ref={fileInputRef} className="form-control" style={{ flex: '1 1 200px' }} type="file" accept="image/*" capture="environment" onChange={handleFotoChange} />
                             <CapturaFoto onCapturar={definirFoto} />
                         </div>
                         <p className="form-hint">
@@ -171,11 +180,12 @@ function FormularioNovoItem() {
                             abre a câmera fora de celulares.
                         </p>
                         {previewFoto && (
-                            <img
-                                src={previewFoto}
-                                alt="Pré-visualização"
-                                style={{ marginTop: 8, maxWidth: 160, borderRadius: 'var(--radius)', border: '1px solid var(--color-border)' }}
-                            />
+                            <div className="foto-card" style={{ marginTop: 8, width: 160 }}>
+                                <img src={previewFoto} alt="Pré-visualização" />
+                                <button type="button" className="foto-card-excluir" onClick={removerFoto} aria-label="Remover foto">
+                                    ×
+                                </button>
+                            </div>
                         )}
                     </div>
 
