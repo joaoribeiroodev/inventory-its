@@ -226,7 +226,7 @@ function ListaDeItens() {
                 <div className="loading-shell">Carregando...</div>
             ) : (
                 <div className="table-wrap">
-                    <table>
+                    <table className="table-responsive-stack">
                         <thead>
                             <tr>
                                 {podeExcluir && (
@@ -259,20 +259,20 @@ function ListaDeItens() {
                                             />
                                         </td>
                                     )}
-                                    <td>
+                                    <td data-label="Descrição">
                                         <Link href={`/itens/${item.id}`} style={{ color: 'var(--color-primary)', fontWeight: 600, textDecoration: 'none' }}>
                                             {item.descricao}
                                         </Link>
                                         {item.categoria && <div className="subtitle" style={{ fontSize: 12 }}>{item.categoria}</div>}
                                     </td>
-                                    <td>{item.departamento?.nome ?? '—'}</td>
-                                    <td>{item.localizacaoFisica ?? '—'}</td>
-                                    <td>
+                                    <td data-label="Departamento">{item.departamento?.nome ?? '—'}</td>
+                                    <td data-label="Localização física">{item.localizacaoFisica ?? '—'}</td>
+                                    <td data-label="Situação">
                                         <span className={`badge badge-${item.situacaoAtual}`}>
                                             {ROTULOS_SITUACAO[item.situacaoAtual] ?? item.situacaoAtual}
                                         </span>
                                     </td>
-                                    <td>
+                                    <td data-label="Fotos">
                                         <span className="badge badge-neutro">{item.fotos?.length ?? 0}</span>
                                     </td>
                                 </tr>

@@ -101,7 +101,7 @@ function ListaDeUsuarios() {
                 <div className="loading-shell">Carregando...</div>
             ) : (
                 <div className="table-wrap">
-                    <table>
+                    <table className="table-responsive-stack">
                         <thead>
                             <tr>
                                 <th>Nome</th>
@@ -116,18 +116,18 @@ function ListaDeUsuarios() {
                         <tbody>
                             {usuarios.map((u) => (
                                 <tr key={u.id}>
-                                    <td style={{ fontWeight: 600 }}>{u.nome}</td>
-                                    <td>{u.usuario ?? <span className="subtitle">não definido</span>}</td>
-                                    <td><span className="badge badge-neutro">{ROTULOS_PAPEL[u.papel] ?? u.papel}</span></td>
-                                    <td>{ROTULOS_TERMINAL[u.terminal] ?? u.terminal}</td>
-                                    <td>{departamentosDoUsuario(u)}</td>
-                                    <td>
+                                    <td data-label="Nome" style={{ fontWeight: 600 }}>{u.nome}</td>
+                                    <td data-label="Usuário">{u.usuario ?? <span className="subtitle">não definido</span>}</td>
+                                    <td data-label="Papel"><span className="badge badge-neutro">{ROTULOS_PAPEL[u.papel] ?? u.papel}</span></td>
+                                    <td data-label="Terminal">{ROTULOS_TERMINAL[u.terminal] ?? u.terminal}</td>
+                                    <td data-label="Departamento(s)">{departamentosDoUsuario(u)}</td>
+                                    <td data-label="Status">
                                         <span className={`badge ${u.ativo ? 'badge-bom' : 'badge-ruim'}`}>
                                             {u.ativo ? 'Ativo' : 'Inativo'}
                                         </span>
                                     </td>
                                     <td>
-                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                        <div className="table-acoes-linha" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                             <button className="btn btn-secondary btn-sm" onClick={() => setModalEditar(u)}>
                                                 Editar
                                             </button>

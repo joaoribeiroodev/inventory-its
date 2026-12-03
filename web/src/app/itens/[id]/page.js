@@ -301,7 +301,7 @@ function DetalheDoItem() {
             <div className="section">
                 <h2>Histórico de movimentação</h2>
                 <div className="table-wrap" style={{ marginTop: 12 }}>
-                    <table>
+                    <table className="table-responsive-stack">
                         <thead>
                             <tr>
                                 <th>Data</th>
@@ -314,11 +314,11 @@ function DetalheDoItem() {
                         <tbody>
                             {eventos.map((ev) => (
                                 <tr key={ev.id}>
-                                    <td>{new Date(ev.timestampEvento).toLocaleString('pt-BR')}</td>
-                                    <td>{ev.departamentoNovo?.nome ?? '—'}</td>
-                                    <td>{ev.localizacaoNovaTexto ?? '—'}</td>
-                                    <td>{ev.situacaoNova ? (ROTULOS_SITUACAO[ev.situacaoNova] ?? ev.situacaoNova) : '—'}</td>
-                                    <td>{ev.usuario?.nome}</td>
+                                    <td data-label="Data">{new Date(ev.timestampEvento).toLocaleString('pt-BR')}</td>
+                                    <td data-label="Departamento">{ev.departamentoNovo?.nome ?? '—'}</td>
+                                    <td data-label="Localização">{ev.localizacaoNovaTexto ?? '—'}</td>
+                                    <td data-label="Situação">{ev.situacaoNova ? (ROTULOS_SITUACAO[ev.situacaoNova] ?? ev.situacaoNova) : '—'}</td>
+                                    <td data-label="Usuário">{ev.usuario?.nome}</td>
                                 </tr>
                             ))}
                             {eventos.length === 0 && (

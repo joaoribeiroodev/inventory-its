@@ -79,7 +79,7 @@ function ListaDeDepartamentos() {
                 <div className="loading-shell">Carregando...</div>
             ) : (
                 <div className="table-wrap">
-                    <table>
+                    <table className="table-responsive-stack">
                         <thead>
                             <tr>
                                 <th>Departamento</th>
@@ -90,14 +90,14 @@ function ListaDeDepartamentos() {
                         <tbody>
                             {departamentos.map((d) => (
                                 <tr key={d.id}>
-                                    <td style={{ fontWeight: 600 }}>{d.nome}</td>
-                                    <td>
+                                    <td data-label="Departamento" style={{ fontWeight: 600 }}>{d.nome}</td>
+                                    <td data-label="Status">
                                         <span className={`badge ${d.ativo ? 'badge-bom' : 'badge-neutro'}`}>
                                             {d.ativo ? 'Ativo' : 'Inativo'}
                                         </span>
                                     </td>
                                     <td>
-                                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                                        <div className="table-acoes-linha" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                                             <button className="btn btn-secondary btn-sm" onClick={() => setModalEditar(d)}>
                                                 Editar
                                             </button>
