@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import CapturaFoto from '../../components/CapturaFoto';
+import Modal from '../../components/Modal';
 import ProtectedRoute from '../../components/ProtectedRoute';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
@@ -178,34 +179,30 @@ function ModoAuditoria() {
                 </div>
             )}
 
-            {relatorioAberto && (
-                <div className="modal-overlay" onClick={() => setRelatorioAberto(false)}>
-                    <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <h2 style={{ margin: 0 }}>Relatório — {departamentoAtual?.nome}</h2>
-                            <button type="button" className="modal-close" onClick={() => setRelatorioAberto(false)} aria-label="Fechar">×</button>
-                        </div>
-                        <p className="subtitle">
-                            {confirmadosNestaSessao.size} confirmado(s) · {naoConfirmados.length} não confirmado(s) nesta sessão
-                        </p>
-                        {naoConfirmados.length > 0 && (
-                            <>
-                                <h3 style={{ fontSize: 14, marginTop: 12 }}>Não confirmados</h3>
-                                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14 }}>
-                                    {naoConfirmados.map((i) => <li key={i.id}>{i.descricao}</li>)}
-                                </ul>
-                            </>
-                        )}
-                        <p className="form-hint" style={{ marginTop: 12 }}>
-                            Esta lista reflete só o que foi confirmado nesta sessão. Fechar essa auditoria formalmente
-                            (com relatório de divergência persistido) ainda é uma funcionalidade em aberto na proposta.
-                        </p>
-                        <div className="modal-actions">
-                            <button className="btn btn-primary" onClick={() => setRelatorioAberto(false)}>Fechar</button>
-                        </div>
-                    </div>
+            <Modal
+                titulo={`Relatório — ${departamentoAtual?.nome ?? ''}`}
+                aberto={relatorioAberto}
+                onFechar={() => setRelatorioAberto(false)}
+            >
+                <p className="subtitle">
+                    {confirmadosNestaSessao.size} confirmado(s) · {naoConfirmados.length} não confirmado(s) nesta sessão
+                </p>
+                {naoConfirmados.length > 0 && (
+                    <>
+                        <h3 style={{ fontSize: 14, marginTop: 12 }}>Não confirmados</h3>
+                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14 }}>
+                            {naoConfirmados.map((i) => <li key={i.id}>{i.descricao}</li>)}
+                        </ul>
+                    </>
+                )}
+                <p className="form-hint" style={{ marginTop: 12 }}>
+                    Esta lista reflete só o que foi confirmado nesta sessão. Fechar essa auditoria formalmente
+                    (com relatório de divergência persistido) ainda é uma funcionalidade em aberto na proposta.
+                </p>
+                <div className="modal-actions">
+                    <button className="btn btn-primary" onClick={() => setRelatorioAberto(false)}>Fechar</button>
                 </div>
-            )}
+            </Modal>
         </div>
     );
 }
