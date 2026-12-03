@@ -278,7 +278,7 @@ function DetalheDoItem() {
                     ))}
                     <label className="foto-upload-tile">
                         {enviandoFoto ? 'Enviando...' : '+ Adicionar foto'}
-                        <input type="file" accept="image/*" onChange={handleEnviarFoto} disabled={enviandoFoto} hidden />
+                        <input type="file" accept="image/*" capture="environment" onChange={handleEnviarFoto} disabled={enviandoFoto} hidden />
                     </label>
                 </div>
 

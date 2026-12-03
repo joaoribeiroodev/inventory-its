@@ -151,7 +151,7 @@ function FormularioNovoItem() {
 
                     <div className="form-group">
                         <label className="form-label">Foto de cadastro (opcional)</label>
-                        <input className="form-control" type="file" accept="image/*" onChange={handleFotoChange} />
+                        <input className="form-control" type="file" accept="image/*" capture="environment" onChange={handleFotoChange} />
                         <p className="form-hint">
                             Referência visual do item — substitui a etiqueta de patrimônio como forma de
                             identificar o equipamento. Pode ser adicionada depois também.
