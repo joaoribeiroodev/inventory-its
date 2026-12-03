@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import CapturaFoto from '../../../components/CapturaFoto';
 import ProtectedRoute from '../../../components/ProtectedRoute';
 import SeletorBusca from '../../../components/SeletorBusca';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -114,9 +115,7 @@ function DetalheDoItem() {
         }
     }
 
-    async function handleEnviarFoto(e) {
-        const arquivo = e.target.files?.[0];
-        e.target.value = ''; // permite escolher o mesmo arquivo de novo depois
+    async function enviarArquivoFoto(arquivo) {
         if (!arquivo) return;
 
         setEnviandoFoto(true);
@@ -129,6 +128,12 @@ function DetalheDoItem() {
         } finally {
             setEnviandoFoto(false);
         }
+    }
+
+    function handleEnviarFoto(e) {
+        const arquivo = e.target.files?.[0];
+        e.target.value = ''; // permite escolher o mesmo arquivo de novo depois
+        enviarArquivoFoto(arquivo);
     }
 
     async function handleExcluirFoto(foto) {
@@ -285,6 +290,16 @@ function DetalheDoItem() {
                         <input type="file" accept="image/*" capture="environment" onChange={handleEnviarFoto} disabled={enviandoFoto} hidden />
                     </label>
                 </div>
+                <CapturaFoto
+                    onCapturar={enviarArquivoFoto}
+                    disabled={enviandoFoto}
+                    className="btn btn-secondary btn-sm"
+                    rotulo="Tirar foto pela webcam"
+                />
+                <p className="form-hint" style={{ marginTop: 6 }}>
+                    Em computadores, "+ Adicionar foto" só abre o seletor de arquivos — use "Tirar foto
+                    pela webcam" para capturar direto da câmera.
+                </p>
 
                 {fotosConfirmacao.length > 0 && (
                     <>

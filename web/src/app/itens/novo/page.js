@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import CapturaFoto from '../../../components/CapturaFoto';
 import ProtectedRoute from '../../../components/ProtectedRoute';
 import SeletorBusca from '../../../components/SeletorBusca';
 import { useToast } from '../../../contexts/ToastContext';
@@ -40,10 +41,13 @@ function FormularioNovoItem() {
         }).catch(() => {});
     }, []);
 
-    function handleFotoChange(e) {
-        const arquivo = e.target.files?.[0] ?? null;
+    function definirFoto(arquivo) {
         setFoto(arquivo);
         setPreviewFoto(arquivo ? URL.createObjectURL(arquivo) : null);
+    }
+
+    function handleFotoChange(e) {
+        definirFoto(e.target.files?.[0] ?? null);
     }
 
     async function handleSubmit(e) {
@@ -156,10 +160,15 @@ function FormularioNovoItem() {
 
                     <div className="form-group">
                         <label className="form-label">Foto de cadastro (opcional)</label>
-                        <input className="form-control" type="file" accept="image/*" capture="environment" onChange={handleFotoChange} />
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                            <input className="form-control" style={{ flex: '1 1 200px' }} type="file" accept="image/*" capture="environment" onChange={handleFotoChange} />
+                            <CapturaFoto onCapturar={definirFoto} />
+                        </div>
                         <p className="form-hint">
                             Referência visual do item — substitui a etiqueta de patrimônio como forma de
-                            identificar o equipamento. Pode ser adicionada depois também.
+                            identificar o equipamento. Pode ser adicionada depois também. Em computadores,
+                            use "Tirar foto" para acessar a webcam direto — o seletor de arquivo ao lado não
+                            abre a câmera fora de celulares.
                         </p>
                         {previewFoto && (
                             <img
