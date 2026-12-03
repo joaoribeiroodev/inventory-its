@@ -290,7 +290,10 @@ function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
                     <div className="form-group">
                         <label className="form-label">Departamento(s)</label>
                         <SeletorDepartamentos departamentos={departamentos} selecionados={departamentoIds} onMudar={setDepartamentoIds} />
-                        <p className="form-hint">Supervisor(a) pode ter mais de um departamento.</p>
+                        <p className="form-hint">
+                            Define o que esse usuário vai conseguir ver e operar no sistema — só os
+                            itens dos departamentos marcados aqui. Supervisor(a) pode ter mais de um.
+                        </p>
                     </div>
                 )}
                 {erro && <p className="form-error">{erro}</p>}
@@ -389,6 +392,10 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
                     <div className="form-group">
                         <label className="form-label">Departamento(s)</label>
                         <SeletorDepartamentos departamentos={departamentos} selecionados={departamentoIds} onMudar={setDepartamentoIds} />
+                        <p className="form-hint">
+                            Define o que esse usuário vai conseguir ver e operar no sistema — só os
+                            itens dos departamentos marcados aqui.
+                        </p>
                     </div>
                 )}
                 {erro && <p className="form-error">{erro}</p>}

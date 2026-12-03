@@ -117,6 +117,11 @@ function FormularioNovoItem() {
                             onSelecionar={setDepartamentoId}
                             placeholder="Buscar departamento..."
                         />
+                        <p className="form-hint">
+                            É o departamento <strong>dono</strong> deste item — quem tem acesso para
+                            vê-lo e operá-lo, de acordo com o papel de cada usuário. Só aparecem aqui
+                            os departamentos aos quais você tem acesso.
+                        </p>
                     </div>
 
                     <div className="form-group">

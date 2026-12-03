@@ -214,6 +214,10 @@ function DetalheDoItem() {
                                 onSelecionar={setDepartamentoSelecionado}
                                 placeholder="Buscar departamento..."
                             />
+                            <p className="form-hint">
+                                Mudar aqui transfere a posse do item: só quem tiver acesso ao
+                                departamento novo vai conseguir vê-lo/operá-lo depois disso.
+                            </p>
                         </div>
                         <div className="form-group">
                             <label className="form-label">Localização física</label>
