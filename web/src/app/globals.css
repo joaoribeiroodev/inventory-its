@@ -1352,7 +1352,10 @@ tbody tr:hover {
 
 .auditoria-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    /* 340px (não 260px) porque cada card agora tem dois botões de
+       ação (Tirar foto / Enviar arquivo) lado a lado — com 260px eles
+       ficavam espremidos contra uma localização mais longa. */
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
     gap: 12px;
 }
 
@@ -1372,6 +1375,31 @@ tbody tr:hover {
 .auditoria-card.confirmado {
     border-color: var(--color-accent);
     background: var(--color-accent-light);
+}
+
+.auditoria-card-acoes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-end;
+}
+
+/* Com dois botões de ação (Tirar foto / Enviar arquivo), a linha
+   única lado a lado fica espremida em telas de celular — empilha o
+   texto do item e as ações, cada botão ocupando a largura toda. */
+@media (max-width: 600px) {
+    .auditoria-card {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .auditoria-card-acoes {
+        justify-content: stretch;
+    }
+
+    .auditoria-card-acoes > * {
+        flex: 1 1 0;
+    }
 }
 
 /* ---------- chips de seleção múltipla (departamentos do usuário) ---------- */

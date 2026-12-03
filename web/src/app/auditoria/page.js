@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import CapturaFoto from '../../components/CapturaFoto';
 import ProtectedRoute from '../../components/ProtectedRoute';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
@@ -145,21 +146,28 @@ function ModoAuditoria() {
                                 {confirmado ? (
                                     <span className="badge badge-bom">Confirmado</span>
                                 ) : (
-                                    <label className="btn btn-accent btn-sm" style={{ cursor: 'pointer' }}>
-                                        {enviandoId === item.id ? 'Enviando...' : 'Tirar foto'}
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            capture="environment"
-                                            hidden
+                                    <div className="auditoria-card-acoes">
+                                        <CapturaFoto
+                                            onCapturar={(arquivo) => handleConfirmarFoto(item, arquivo)}
                                             disabled={enviandoId === item.id}
-                                            onChange={(e) => {
-                                                const arquivo = e.target.files?.[0];
-                                                e.target.value = '';
-                                                if (arquivo) handleConfirmarFoto(item, arquivo);
-                                            }}
+                                            rotulo={enviandoId === item.id ? 'Enviando...' : 'Tirar foto'}
+                                            className="btn btn-accent btn-sm"
                                         />
-                                    </label>
+                                        <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                                            Enviar arquivo
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                hidden
+                                                disabled={enviandoId === item.id}
+                                                onChange={(e) => {
+                                                    const arquivo = e.target.files?.[0];
+                                                    e.target.value = '';
+                                                    if (arquivo) handleConfirmarFoto(item, arquivo);
+                                                }}
+                                            />
+                                        </label>
+                                    </div>
                                 )}
                             </div>
                         );
