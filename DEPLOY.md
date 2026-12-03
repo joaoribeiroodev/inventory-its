@@ -281,6 +281,9 @@ cat backend/prisma/migrations-manuais/00X_nome-da-migracao.sql | \
   (`The table "public.logs_sistema" does not exist`), é sinal de que
   o `schema.sql` completo não foi aplicado do zero — rodar essa
   migração resolve sem precisar reaplicar o schema inteiro.
+- `005_matricula_usuario.sql` — adiciona a coluna `matricula` em
+  `usuarios` (opcional, única quando preenchida). Idempotente — pode
+  rodar de novo sem erro se já tiver sido aplicada.
 
 ## Troubleshooting rápido
 

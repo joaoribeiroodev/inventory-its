@@ -30,6 +30,7 @@ function paraResposta(usuario) {
         id: usuario.id,
         nome: usuario.nome,
         usuario: usuario.usuario,
+        matricula: usuario.matricula,
         email: usuario.email,
         papel: usuario.papel,
         terminal: usuario.terminal,
@@ -45,6 +46,7 @@ const listar = asyncHandler(async (req, res) => {
             id: true,
             nome: true,
             usuario: true,
+            matricula: true,
             email: true,
             papel: true,
             terminal: true,
@@ -58,7 +60,7 @@ const listar = asyncHandler(async (req, res) => {
 });
 
 const criar = asyncHandler(async (req, res) => {
-    const { nome, usuario: nomeDeUsuario, email, senha, papel, terminal, departamentoIds } = req.body;
+    const { nome, usuario: nomeDeUsuario, matricula, email, senha, papel, terminal, departamentoIds } = req.body;
 
     if (!nome || !nomeDeUsuario || !email || !senha) {
         return res.status(400).json({ erro: 'Nome, usuário, email e senha são obrigatórios' });
@@ -88,6 +90,7 @@ const criar = asyncHandler(async (req, res) => {
             data: {
                 nome,
                 usuario: nomeDeUsuario.trim(),
+                matricula: matricula?.trim() || null,
                 email,
                 senhaHash,
                 papel: papelFinal,
@@ -99,12 +102,16 @@ const criar = asyncHandler(async (req, res) => {
             include: { departamentos: { include: { departamento: true } } },
         });
     } catch (err) {
-        // P2002 = violação de unique (email OU usuario já cadastrado) —
-        // devolve 409 em vez do 500 genérico do errorHandler, pra tela
-        // mostrar uma mensagem que faz sentido pra quem tá cadastrando.
+        // P2002 = violação de unique (email, usuario OU matricula já
+        // cadastrados) — devolve 409 em vez do 500 genérico do
+        // errorHandler, pra tela mostrar uma mensagem que faz sentido
+        // pra quem tá cadastrando.
         if (err.code === 'P2002') {
-            const campo = err.meta?.target?.includes('usuario') ? 'usuário' : 'email';
-            const mensagem = `Esse ${campo} já está em uso`;
+            const mensagem = err.meta?.target?.includes('matricula')
+                ? 'Essa matrícula já está em uso'
+                : err.meta?.target?.includes('usuario')
+                    ? 'Esse usuário já está em uso'
+                    : 'Esse email já está em uso';
             registrarEvento({
                 nivel: 'erro',
                 origem: req.origemCliente,
@@ -133,7 +140,7 @@ const criar = asyncHandler(async (req, res) => {
 });
 
 const atualizar = asyncHandler(async (req, res) => {
-    const { nome, usuario: nomeDeUsuario, papel, terminal, ativo, senha, departamentoIds } = req.body;
+    const { nome, usuario: nomeDeUsuario, matricula, papel, terminal, ativo, senha, departamentoIds } = req.body;
     const alvoId = parseId(req.params.id);
 
     if (papel !== undefined && !PAPEIS_VALIDOS.includes(papel)) {
@@ -182,6 +189,7 @@ const atualizar = asyncHandler(async (req, res) => {
     const dados = {
         ...(nome !== undefined ? { nome } : {}),
         ...(nomeDeUsuario !== undefined ? { usuario: nomeDeUsuario.trim() || null } : {}),
+        ...(matricula !== undefined ? { matricula: matricula?.trim() || null } : {}),
         ...(papel !== undefined ? { papel } : {}),
         ...(terminal !== undefined ? { terminal } : {}),
         ...(ativo !== undefined ? { ativo } : {}),
@@ -213,16 +221,19 @@ const atualizar = asyncHandler(async (req, res) => {
         });
     } catch (err) {
         if (err.code === 'P2002') {
+            const mensagem = err.meta?.target?.includes('matricula')
+                ? 'Essa matrícula já está em uso'
+                : 'Esse usuário já está em uso';
             registrarEvento({
                 nivel: 'erro',
                 origem: req.origemCliente,
                 acao: 'atualizar_usuario',
-                mensagem: `Falha ao atualizar usuário #${req.params.id}: nome de usuário já em uso`,
+                mensagem: `Falha ao atualizar usuário #${req.params.id}: ${mensagem.toLowerCase()}`,
                 usuarioId: req.usuario.id,
                 usuarioNome: req.usuario.nome,
                 rota: `PUT /usuarios/${req.params.id}`,
             });
-            return res.status(409).json({ erro: 'Esse usuário já está em uso' });
+            return res.status(409).json({ erro: mensagem });
         }
         throw err;
     }

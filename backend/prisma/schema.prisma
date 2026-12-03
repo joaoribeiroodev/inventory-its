@@ -113,6 +113,12 @@ model Usuario {
   // scripts/preencher-usuario-login.js faz o backfill a partir do
   // email; toda conta nova é obrigada a ter (ver usuarios.controller.js).
   usuario      String?  @unique @db.VarChar(60)
+  // Matrícula da empresa (identificação interna do funcionário) —
+  // opcional porque contas já existentes não têm; unique porque,
+  // quando preenchida, identifica uma única pessoa (nulo não conflita
+  // com nulo no Postgres, então várias contas sem matrícula convivem
+  // numa unique normalmente).
+  matricula    String?  @unique @db.VarChar(40)
   email        String   @unique @db.VarChar(190)
   senhaHash    String   @map("senha_hash") @db.VarChar(255)
   papel        Papel    @default(operador)

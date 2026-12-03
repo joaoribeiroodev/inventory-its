@@ -9,7 +9,7 @@ const ROTULOS_PAPEL = {
     admin: 'Admin',
     gerencia: 'Gerência',
     supervisor: 'Supervisor(a)',
-    encarregado: 'Encarregado',
+    encarregado: 'Encarregado(a)',
     operador: 'Operador(a)',
 };
 

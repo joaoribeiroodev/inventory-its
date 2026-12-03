@@ -10,7 +10,7 @@ const ROTULOS_PAPEL = {
     admin: 'Admin (TI)',
     gerencia: 'Gerência',
     supervisor: 'Supervisor(a)',
-    encarregado: 'Encarregado',
+    encarregado: 'Encarregado(a)',
     operador: 'Operador(a)',
 };
 
@@ -106,6 +106,7 @@ function ListaDeUsuarios() {
                             <tr>
                                 <th>Nome</th>
                                 <th>Usuário</th>
+                                <th>Matrícula</th>
                                 <th>Papel</th>
                                 <th>Terminal</th>
                                 <th>Departamento(s)</th>
@@ -118,6 +119,7 @@ function ListaDeUsuarios() {
                                 <tr key={u.id}>
                                     <td data-label="Nome" style={{ fontWeight: 600 }}>{u.nome}</td>
                                     <td data-label="Usuário">{u.usuario ?? <span className="subtitle">não definido</span>}</td>
+                                    <td data-label="Matrícula">{u.matricula ?? <span className="subtitle">—</span>}</td>
                                     <td data-label="Papel"><span className="badge badge-neutro">{ROTULOS_PAPEL[u.papel] ?? u.papel}</span></td>
                                     <td data-label="Terminal">{ROTULOS_TERMINAL[u.terminal] ?? u.terminal}</td>
                                     <td data-label="Departamento(s)">{departamentosDoUsuario(u)}</td>
@@ -143,7 +145,7 @@ function ListaDeUsuarios() {
                             ))}
                             {usuarios.length === 0 && (
                                 <tr>
-                                    <td colSpan={7} className="table-empty">Nenhum usuário cadastrado</td>
+                                    <td colSpan={8} className="table-empty">Nenhum usuário cadastrado</td>
                                 </tr>
                             )}
                         </tbody>
@@ -210,6 +212,7 @@ function SeletorDepartamentos({ departamentos, selecionados, onMudar }) {
 function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
     const [nome, setNome] = useState('');
     const [usuario, setUsuario] = useState('');
+    const [matricula, setMatricula] = useState('');
     const [email, setEmail] = useState('');
     const [senha, setSenha] = useState('');
     const [papel, setPapel] = useState('operador');
@@ -220,7 +223,7 @@ function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
 
     useEffect(() => {
         if (aberto) {
-            setNome(''); setUsuario(''); setEmail(''); setSenha('');
+            setNome(''); setUsuario(''); setMatricula(''); setEmail(''); setSenha('');
             setPapel('operador'); setTerminal('sao_joaquim'); setDepartamentoIds([]); setErro(null);
         }
     }, [aberto]);
@@ -236,7 +239,7 @@ function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
 
         setSalvando(true);
         try {
-            await api.criarUsuario({ nome, usuario, email, senha, papel, terminal, departamentoIds });
+            await api.criarUsuario({ nome, usuario, matricula, email, senha, papel, terminal, departamentoIds });
             onCriado();
         } catch (err) {
             setErro(err.message);
@@ -262,6 +265,16 @@ function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
                         required
                     />
                     <p className="form-hint">Usado pra entrar no painel/app, como alternativa ao email.</p>
+                </div>
+                <div className="form-group">
+                    <label className="form-label">Matrícula (opcional)</label>
+                    <input
+                        className="form-control"
+                        placeholder="Ex: 00123"
+                        value={matricula}
+                        onChange={(e) => setMatricula(e.target.value)}
+                    />
+                    <p className="form-hint">Identificação interna do funcionário na empresa.</p>
                 </div>
                 <div className="form-group">
                     <label className="form-label">Email</label>
@@ -314,6 +327,7 @@ function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
 function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
     const [nome, setNome] = useState('');
     const [nomeDeUsuario, setNomeDeUsuario] = useState('');
+    const [matricula, setMatricula] = useState('');
     const [papel, setPapel] = useState('operador');
     const [terminal, setTerminal] = useState('sao_joaquim');
     const [departamentoIds, setDepartamentoIds] = useState([]);
@@ -324,6 +338,7 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
         if (usuario) {
             setNome(usuario.nome);
             setNomeDeUsuario(usuario.usuario ?? '');
+            setMatricula(usuario.matricula ?? '');
             setPapel(usuario.papel);
             setTerminal(usuario.terminal ?? 'sao_joaquim');
             setDepartamentoIds((usuario.departamentos ?? []).map((d) => String(d.id)));
@@ -342,7 +357,7 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
 
         setSalvando(true);
         try {
-            await api.atualizarUsuario(usuario.id, { nome, usuario: nomeDeUsuario, papel, terminal, departamentoIds });
+            await api.atualizarUsuario(usuario.id, { nome, usuario: nomeDeUsuario, matricula, papel, terminal, departamentoIds });
             onSalvo();
         } catch (err) {
             setErro(err.message);
@@ -366,6 +381,15 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
                         value={nomeDeUsuario}
                         onChange={(e) => setNomeDeUsuario(e.target.value)}
                         required
+                    />
+                </div>
+                <div className="form-group">
+                    <label className="form-label">Matrícula (opcional)</label>
+                    <input
+                        className="form-control"
+                        placeholder="Ex: 00123"
+                        value={matricula}
+                        onChange={(e) => setMatricula(e.target.value)}
                     />
                 </div>
                 <div className="form-group">
