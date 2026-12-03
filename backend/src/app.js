@@ -10,6 +10,7 @@ const express = require('express');
 const cors = require('cors');
 const routes = require('./routes');
 const { errorHandler } = require('./middlewares/errorHandler');
+const { PASTA_UPLOADS } = require('./utils/uploadFotos');
 
 const app = express();
 
@@ -43,6 +44,12 @@ app.use((req, res, next) => {
 });
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
+
+// Fotos de cadastro/confirmação (ver fotos.controller.js) — servidas
+// como arquivo estático direto, sem passar pela API/autenticação:
+// são imagens de equipamento, não dado sensível, e isso evita ter
+// que proxyar binário grande pela API em toda visualização.
+app.use('/uploads', express.static(PASTA_UPLOADS));
 
 app.use('/api', routes);
 

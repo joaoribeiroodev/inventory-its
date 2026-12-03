@@ -84,6 +84,11 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
       - "${API_PORT}:${API_PORT}"
+    volumes:
+      # Fotos de cadastro/confirmação (ver fotos.controller.js) —
+      # volume nomeado próprio, pelo mesmo motivo do pgdata acima:
+      # sobrevive a rebuild da imagem e só some com "down -v".
+      - inventory-its-uploads:/app/uploads
     networks:
       - inventory-its-net
 
@@ -115,3 +120,4 @@ networks:
 
 volumes:
   inventory-its-pgdata:
+  inventory-its-uploads:

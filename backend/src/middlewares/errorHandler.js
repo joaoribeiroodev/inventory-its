@@ -66,6 +66,13 @@ function errorHandler(err, req, res, next) {
         return res.status(400).json({ erro: mensagem });
     }
 
+    // Erro de upload de foto (multer) — tamanho/formato inválido.
+    // Sem isso virava 500 genérico escondendo a mensagem real (ex:
+    // "Formato de imagem não suportado") que a tela precisa mostrar.
+    if (err.name === 'MulterError' || /formato de imagem/i.test(err.message || '')) {
+        return res.status(400).json({ erro: err.message });
+    }
+
     const status = err.status || 500;
     const mensagem = err.status ? err.message : 'Erro interno do servidor';
 

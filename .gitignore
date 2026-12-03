@@ -12,6 +12,10 @@ backups/*.sql.gz
 backups/*.sql
 backups/backup.log
 
+# ---- Fotos de item enviadas localmente (dev) — em produção fica no
+# volume Docker "inventory-its-uploads", ver docker-compose.yml ----
+backend/uploads/
+
 # ---- Dependências ----
 node_modules/
 **/node_modules/
