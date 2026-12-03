@@ -11,16 +11,19 @@ const { ROTULOS_TERMINAL } = require('../utils/terminal');
 // Reformulação 02/12/2026 — hierarquia de 5 papéis (ver
 // schema.prisma/proposta de reformulação pro detalhe de cada um):
 //   admin       -> controla todo o sistema
-//   gerencia    -> acesso privilegiado cross-departamento
+//   gerencia    -> acesso privilegiado, restrito ao(s) departamento(s)
+//                  atribuído(s) (igual supervisor; ver PAPEIS_COM_DEPARTAMENTO)
 //   supervisor  -> um ou mais departamentos
 //   encarregado -> um ou mais departamentos, um pouco mais limitado
 //   operador    -> um ou mais departamentos, só operacional
 const PAPEIS_VALIDOS = ['admin', 'gerencia', 'supervisor', 'encarregado', 'operador'];
 const TERMINAIS_VALIDOS = Object.keys(ROTULOS_TERMINAL);
-// Papéis que precisam de pelo menos um departamento atribuído —
-// admin/gerência têm visão global só pelo papel (ver
-// usuarios_departamentos no schema: eles não ganham linha lá).
-const PAPEIS_COM_DEPARTAMENTO = ['supervisor', 'encarregado', 'operador'];
+// Papéis que precisam de pelo menos um departamento atribuído — só
+// admin tem visão global pelo papel (ver usuarios_departamentos no
+// schema: só admin não ganha linha lá). Gerência mudou em
+// 03/12/2026: deixou de ter visão global e passou a precisar de
+// departamento(s) atribuído(s), igual supervisor/encarregado/operador.
+const PAPEIS_COM_DEPARTAMENTO = ['gerencia', 'supervisor', 'encarregado', 'operador'];
 
 function paraResposta(usuario) {
     return {

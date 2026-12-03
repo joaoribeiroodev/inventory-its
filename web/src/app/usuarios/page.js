@@ -20,10 +20,11 @@ const ROTULOS_TERMINAL = {
     ferry_boat: 'Ferry Boat',
 };
 
-// Papéis que precisam de pelo menos um departamento atribuído —
-// admin/gerência têm visão global só pelo papel (ver escopoAcesso.js
-// no backend).
-const PAPEIS_COM_DEPARTAMENTO = ['supervisor', 'encarregado', 'operador'];
+// Papéis que precisam de pelo menos um departamento atribuído — só
+// admin tem visão global pelo papel (ver escopoAcesso.js no
+// backend). Gerência mudou em 03/12/2026: deixou de ter visão
+// global e passou a precisar de departamento(s) atribuído(s).
+const PAPEIS_COM_DEPARTAMENTO = ['gerencia', 'supervisor', 'encarregado', 'operador'];
 
 export default function UsuariosPage() {
     return (

@@ -10,8 +10,8 @@ const { temVisaoGlobal, departamentosDoUsuario } = require('../utils/escopoAcess
 // ver schema.prisma). Diferente de Setor, não tem mais "terminal"
 // embutido — é só nome + ativo.
 
-// GET /departamentos — admin/gerência veem todos; os demais papéis
-// só veem os departamentos aos quais têm acesso (ver
+// GET /departamentos — só admin vê todos; os demais papéis (gerência
+// incluída) só veem os departamentos aos quais têm acesso (ver
 // usuarios_departamentos / escopoAcesso.js), porque é essa lista
 // que alimenta os seletores de "qual departamento" nas telas deles.
 const listar = asyncHandler(async (req, res) => {

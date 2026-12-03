@@ -2,9 +2,15 @@
 // 02/12/2026 (ver backend/prisma/schema.prisma pro contexto completo).
 //
 // Hierarquia de papéis (do mais amplo pro mais restrito):
-//   admin       -> controla tudo, inclusive configurações de sistema
-//   gerencia    -> acesso privilegiado a todos os departamentos, sem
-//                  acesso às telas/ações exclusivas de admin (TI)
+//   admin       -> controla tudo, inclusive configurações de sistema;
+//                  visão global do inventário, sem precisar de linha
+//                  em usuarios_departamentos
+//   gerencia    -> acesso privilegiado SÓ aos departamentos
+//                  atribuídos (igual supervisor), sem acesso às
+//                  telas/ações exclusivas de admin (TI). Até
+//                  03/12/2026 tinha visão global — mudou a pedido:
+//                  cada gerente só deve ver o que é do(s) seu(s)
+//                  departamento(s).
 //   supervisor  -> um ou mais departamentos (atribuídos via
 //                  usuarios_departamentos)
 //   encarregado -> um ou mais departamentos, um pouco mais limitado
@@ -13,11 +19,13 @@
 //   operador    -> um ou mais departamentos, só acessos operacionais
 //                  (registrar inventário/eventos)
 //
-// admin e gerencia têm visão global por PAPEL, não por linha em
-// usuarios_departamentos — por isso não precisam (nem devem) ter
-// linhas nessa tabela.
+// Só admin tem visão global por PAPEL, sem depender de linha em
+// usuarios_departamentos. Todos os outros papéis (gerencia incluído)
+// são restritos ao(s) departamento(s) atribuído(s) — um usuário
+// desse tipo sem nenhum departamento atribuído não vê/opera item
+// nenhum (filtroDepartamento() com lista vazia), de propósito.
 
-const PAPEIS_VISAO_GLOBAL = ['admin', 'gerencia'];
+const PAPEIS_VISAO_GLOBAL = ['admin'];
 
 function temVisaoGlobal(usuario) {
     return PAPEIS_VISAO_GLOBAL.includes(usuario?.papel);
@@ -28,8 +36,8 @@ function eAdmin(usuario) {
 }
 
 // Ids (string, pra comparar sem se preocupar com BigInt vs Number)
-// dos departamentos que esse usuário pode operar. Pra admin/gerencia
-// retorna null como sinal de "todos" — nunca uma lista vazia, que
+// dos departamentos que esse usuário pode operar. Pra admin retorna
+// null como sinal de "todos" — nunca uma lista vazia, que
 // significaria "nenhum".
 function departamentosDoUsuario(usuario) {
     if (temVisaoGlobal(usuario)) return null;
@@ -46,10 +54,10 @@ function podeOperarDepartamento(usuario, departamentoId) {
 }
 
 // Monta a cláusula "where" do Prisma pra filtrar por departamento
-// conforme o escopo do usuário. Pra admin/gerencia retorna {} (sem
-// filtro = todos os departamentos); pros demais, restringe ao
-// conjunto de ids do usuário. "campo" é o nome da coluna de FK pro
-// departamento no model consultado (ex: "departamentoId").
+// conforme o escopo do usuário. Pra admin retorna {} (sem filtro =
+// todos os departamentos); pros demais, restringe ao conjunto de
+// ids do usuário. "campo" é o nome da coluna de FK pro departamento
+// no model consultado (ex: "departamentoId").
 function filtroDepartamento(usuario, campo = 'departamentoId') {
     if (temVisaoGlobal(usuario)) return {};
     const ids = departamentosDoUsuario(usuario);

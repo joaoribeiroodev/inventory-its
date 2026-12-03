@@ -19,9 +19,10 @@ const LINKS_BASE = [
 ];
 
 // Departamentos/Usuários/Monitoramento são configuração de sistema —
-// só admin (TI) tem acesso, mesmo gerência (que já vê o inventário
-// de todos os departamentos) não entra aqui (ver seção 2.4 da
-// proposta de reformulação).
+// só admin (TI) tem acesso, mesmo gerência (que a partir de
+// 03/12/2026 passou a ser restrita aos departamentos atribuídos,
+// igual supervisor) não entra aqui (ver seção 2.4 da proposta de
+// reformulação).
 const LINKS_ADMIN = [
     { href: '/departamentos', label: 'Departamentos' },
     { href: '/usuarios', label: 'Usuários' },
