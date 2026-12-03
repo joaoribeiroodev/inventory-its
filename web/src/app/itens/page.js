@@ -7,6 +7,40 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
 
+// Ícone de câmera — usado tanto como placeholder (item sem foto)
+// quanto como fallback se a foto cadastrada não carregar (arquivo
+// removido do disco, por exemplo; o registro no banco pode sobreviver
+// mesmo que o arquivo suma).
+function IconeCamera() {
+    return (
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" />
+            <circle cx="12" cy="13" r="3.3" />
+        </svg>
+    );
+}
+
+function MiniaturaFoto({ item }) {
+    const [falhou, setFalhou] = useState(false);
+    const fotos = item.fotos ?? [];
+    const capa = fotos.find((f) => f.tipo === 'cadastro') ?? fotos[0];
+
+    if (!capa || falhou) {
+        return (
+            <span className="foto-thumb foto-thumb-vazia" aria-hidden="true">
+                <IconeCamera />
+            </span>
+        );
+    }
+
+    return (
+        <span className="foto-thumb">
+            <img src={api.urlFoto(capa.url)} alt="" loading="lazy" onError={() => setFalhou(true)} />
+            {fotos.length > 1 && <span className="foto-thumb-contador">{fotos.length}</span>}
+        </span>
+    );
+}
+
 const ROTULOS_SITUACAO = {
     bom: 'Bom',
     ruim: 'Ruim',
@@ -314,7 +348,7 @@ function ListaDeItens() {
                                         </span>
                                     </td>
                                     <td data-label="Fotos">
-                                        <span className="badge badge-neutro">{item.fotos?.length ?? 0}</span>
+                                        <MiniaturaFoto item={item} />
                                     </td>
                                 </tr>
                             ))}
