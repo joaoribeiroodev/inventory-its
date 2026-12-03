@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import ProtectedRoute from '../../../components/ProtectedRoute';
 import SeletorBusca from '../../../components/SeletorBusca';
 import { useToast } from '../../../contexts/ToastContext';
@@ -9,7 +9,7 @@ import { api } from '../../../services/api';
 
 export default function NovoItemPage() {
     return (
-        <ProtectedRoute papeis={['admin', 'cadastrador']}>
+        <ProtectedRoute>
             <FormularioNovoItem />
         </ProtectedRoute>
     );
@@ -17,46 +17,64 @@ export default function NovoItemPage() {
 
 function FormularioNovoItem() {
     const router = useRouter();
-    const searchParams = useSearchParams();
-    // Quando chega aqui vindo de um "bipar" que não achou nada
-    // cadastrado (ver scanner/page.js e ScannerScreen.js no mobile), o
-    // código lido vem na URL — já deixa pré-preenchido o número da
-    // etiqueta, só falta o usuário completar a descrição.
-    const codigoPreenchido = searchParams.get('codigo') ?? '';
     const toast = useToast();
 
     const [descricao, setDescricao] = useState('');
     const [categoria, setCategoria] = useState('');
     const [observacoes, setObservacoes] = useState('');
-    const [numeroEtiqueta, setNumeroEtiqueta] = useState(codigoPreenchido);
-    const [setores, setSetores] = useState([]);
-    const [setorId, setSetorId] = useState('');
+    const [localizacaoFisica, setLocalizacaoFisica] = useState('');
+    const [departamentos, setDepartamentos] = useState([]);
+    const [departamentoId, setDepartamentoId] = useState('');
     const [situacaoInicial, setSituacaoInicial] = useState('bom');
+    const [foto, setFoto] = useState(null);
+    const [previewFoto, setPreviewFoto] = useState(null);
     const [erro, setErro] = useState(null);
     const [salvando, setSalvando] = useState(false);
 
     useEffect(() => {
-        api.listarSetores().then(setSetores).catch(() => {});
+        api.listarDepartamentos().then((lista) => {
+            setDepartamentos(lista);
+            // Se a pessoa só tem acesso a um departamento, não faz
+            // sentido obrigar a escolher — já vem pré-selecionado.
+            if (lista.length === 1) setDepartamentoId(String(lista[0].id));
+        }).catch(() => {});
     }, []);
+
+    function handleFotoChange(e) {
+        const arquivo = e.target.files?.[0] ?? null;
+        setFoto(arquivo);
+        setPreviewFoto(arquivo ? URL.createObjectURL(arquivo) : null);
+    }
 
     async function handleSubmit(e) {
         e.preventDefault();
         setErro(null);
+
+        if (!departamentoId) {
+            setErro('Selecione um departamento');
+            return;
+        }
+
         setSalvando(true);
         try {
             const item = await api.criarItem({
                 descricao,
                 categoria: categoria || null,
                 observacoes: observacoes.trim() || null,
-                numeroEtiqueta: numeroEtiqueta.trim() || null,
-                setorInicialId: setorId || null,
+                departamentoId,
+                localizacaoFisica: localizacaoFisica.trim() || null,
                 situacaoInicial,
             });
-            if (item.patrimonioDuplicado) {
-                toast.aviso('Item cadastrado, mas essa etiqueta já está em uso por outro item.');
-            } else {
-                toast.sucesso('Item cadastrado com sucesso.');
+
+            if (foto) {
+                try {
+                    await api.enviarFoto(item.id, foto, 'cadastro');
+                } catch {
+                    toast.aviso('Item cadastrado, mas não foi possível enviar a foto. Você pode adicionar depois na tela do item.');
+                }
             }
+
+            toast.sucesso('Item cadastrado com sucesso.');
             router.push(`/itens/${item.id}`);
         } catch (err) {
             setErro(err.message);
@@ -70,11 +88,7 @@ function FormularioNovoItem() {
             <div className="page-header">
                 <div>
                     <h1>Novo item</h1>
-                    <p className="subtitle">
-                        {codigoPreenchido
-                            ? `Etiqueta "${codigoPreenchido}" não encontrada — cadastre o item correspondente`
-                            : 'Cadastre um equipamento no inventário'}
-                    </p>
+                    <p className="subtitle">Cadastre um equipamento no inventário</p>
                 </div>
             </div>
 
@@ -86,7 +100,6 @@ function FormularioNovoItem() {
                             className="form-control"
                             value={descricao}
                             onChange={(e) => setDescricao(e.target.value)}
-                            autoFocus={!!codigoPreenchido}
                             required
                         />
                     </div>
@@ -97,24 +110,24 @@ function FormularioNovoItem() {
                     </div>
 
                     <div className="form-group">
-                        <label className="form-label">Número da etiqueta de patrimônio (opcional)</label>
+                        <label className="form-label">Departamento</label>
+                        <SeletorBusca
+                            opcoes={departamentos}
+                            valorId={departamentoId}
+                            onSelecionar={setDepartamentoId}
+                            placeholder="Buscar departamento..."
+                        />
+                    </div>
+
+                    <div className="form-group">
+                        <label className="form-label">Localização física (opcional)</label>
                         <input
                             className="form-control"
-                            value={numeroEtiqueta}
-                            onChange={(e) => setNumeroEtiqueta(e.target.value)}
+                            value={localizacaoFisica}
+                            onChange={(e) => setLocalizacaoFisica(e.target.value)}
+                            placeholder="Ex: Bom Despacho — Sala CCO"
                         />
-                        <p className="form-hint">
-                            Só preencha se o equipamento já tiver uma etiqueta física colada (patrimônio).
-                            Deixe em branco se ainda não tem — o código é gerado automaticamente só na hora
-                            de imprimir uma etiqueta nova.
-                        </p>
-                        {codigoPreenchido && (
-                            <p className="form-hint" style={{ color: 'var(--color-warning)', fontWeight: 600 }}>
-                                Esse número veio da leitura da câmera — confira se bate com o que está
-                                impresso na etiqueta física antes de salvar (código de barras de etiqueta
-                                antiga às vezes é lido com um dígito trocado).
-                            </p>
-                        )}
+                        <p className="form-hint">Texto livre — não precisa ser uma lista fechada de setores.</p>
                     </div>
 
                     <div className="form-group">
@@ -129,22 +142,27 @@ function FormularioNovoItem() {
                     </div>
 
                     <div className="form-group">
-                        <label className="form-label">Setor inicial</label>
-                        <SeletorBusca
-                            opcoes={setores.map((s) => ({ id: s.id, nome: s.nomeCompleto }))}
-                            valorId={setorId}
-                            onSelecionar={setSetorId}
-                            placeholder="Buscar por terminal ou setor..."
-                            opcaoVazia="Sem setor inicial"
-                        />
-                    </div>
-
-                    <div className="form-group">
                         <label className="form-label">Situação</label>
                         <select className="form-control" value={situacaoInicial} onChange={(e) => setSituacaoInicial(e.target.value)}>
                             <option value="bom">Bom</option>
                             <option value="ruim">Ruim</option>
                         </select>
+                    </div>
+
+                    <div className="form-group">
+                        <label className="form-label">Foto de cadastro (opcional)</label>
+                        <input className="form-control" type="file" accept="image/*" onChange={handleFotoChange} />
+                        <p className="form-hint">
+                            Referência visual do item — substitui a etiqueta de patrimônio como forma de
+                            identificar o equipamento. Pode ser adicionada depois também.
+                        </p>
+                        {previewFoto && (
+                            <img
+                                src={previewFoto}
+                                alt="Pré-visualização"
+                                style={{ marginTop: 8, maxWidth: 160, borderRadius: 'var(--radius)', border: '1px solid var(--color-border)' }}
+                            />
+                        )}
                     </div>
 
                     {erro && <p className="form-error">{erro}</p>}

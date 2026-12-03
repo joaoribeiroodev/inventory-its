@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import ProtectedRoute from '../../../components/ProtectedRoute';
-import Modal from '../../../components/Modal';
+import SeletorBusca from '../../../components/SeletorBusca';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useToast } from '../../../contexts/ToastContext';
 import { api } from '../../../services/api';
@@ -11,12 +11,6 @@ import { api } from '../../../services/api';
 const ROTULOS_SITUACAO = {
     bom: 'Bom',
     ruim: 'Ruim',
-};
-
-const ROTULOS_TERMINAL = {
-    sao_joaquim: 'São Joaquim',
-    bom_despacho: 'Bom Despacho',
-    ferry_boat: 'Ferry Boat',
 };
 
 export default function ItemDetalhePage() {
@@ -34,22 +28,22 @@ function DetalheDoItem() {
     const toast = useToast();
     const [item, setItem] = useState(null);
     const [eventos, setEventos] = useState([]);
-    const [setores, setSetores] = useState([]);
+    const [departamentos, setDepartamentos] = useState([]);
     const [editando, setEditando] = useState(false);
     const [descricao, setDescricao] = useState('');
     const [categoria, setCategoria] = useState('');
     const [observacoes, setObservacoes] = useState('');
     const [excluindo, setExcluindo] = useState(false);
-    const [baixandoCsv, setBaixandoCsv] = useState(false);
-    const [modalLoteAberto, setModalLoteAberto] = useState(false);
+    const [enviandoFoto, setEnviandoFoto] = useState(false);
 
     const [editandoMovimentacao, setEditandoMovimentacao] = useState(false);
-    const [setorSelecionado, setSetorSelecionado] = useState('');
+    const [departamentoSelecionado, setDepartamentoSelecionado] = useState('');
+    const [localizacaoSelecionada, setLocalizacaoSelecionada] = useState('');
     const [situacaoSelecionada, setSituacaoSelecionada] = useState('bom');
     const [salvandoMovimentacao, setSalvandoMovimentacao] = useState(false);
 
-    const podeEditar = usuario?.papel === 'admin' || usuario?.papel === 'cadastrador';
-    const podeExcluir = usuario?.papel === 'admin';
+    const podeEditar = true; // escopo de departamento já é checado no backend
+    const podeExcluir = usuario?.papel === 'admin' || usuario?.papel === 'gerencia';
 
     async function carregar() {
         const itemAtual = await api.buscarItem(id);
@@ -59,18 +53,24 @@ function DetalheDoItem() {
         setDescricao(itemAtual.descricao);
         setCategoria(itemAtual.categoria ?? '');
         setObservacoes(itemAtual.observacoes ?? '');
-        setSetorSelecionado(itemAtual.setorAtualId ? String(itemAtual.setorAtualId) : '');
+        setDepartamentoSelecionado(itemAtual.departamentoId ? String(itemAtual.departamentoId) : '');
+        setLocalizacaoSelecionada(itemAtual.localizacaoFisica ?? '');
         setSituacaoSelecionada(itemAtual.situacaoAtual ?? 'bom');
     }
 
     useEffect(() => {
         carregar();
-        api.listarSetores().then(setSetores).catch(() => {});
+        api.listarDepartamentos().then(setDepartamentos).catch(() => {});
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id]);
 
     async function salvarEdicao() {
         try {
-            await api.atualizarItem(id, { descricao, categoria: categoria || null, observacoes: observacoes.trim() || null });
+            await api.atualizarItem(id, {
+                descricao,
+                categoria: categoria || null,
+                observacoes: observacoes.trim() || null,
+            });
             setEditando(false);
             await carregar();
             toast.sucesso('Item atualizado com sucesso.');
@@ -81,7 +81,7 @@ function DetalheDoItem() {
 
     async function excluirItem() {
         const confirmou = window.confirm(
-            `Excluir o item ${item.codigo}? Isso apaga também todo o histórico de movimentação dele. Essa ação não pode ser desfeita.`
+            `Excluir o item "${item.descricao}"? Isso apaga também todo o histórico de movimentação e as fotos dele. Essa ação não pode ser desfeita.`
         );
         if (!confirmou) return;
 
@@ -96,27 +96,13 @@ function DetalheDoItem() {
         }
     }
 
-    async function baixarCsv() {
-        setBaixandoCsv(true);
-        try {
-            await api.baixarCsvItem(id, item.codigo);
-            // Se o item ainda não tinha código, baixar o CSV acabou de
-            // gerar um (ver backend) — recarrega pra mostrar na tela.
-            if (!item.codigo) await carregar();
-            toast.sucesso('CSV da etiqueta baixado com sucesso.');
-        } catch (err) {
-            toast.erro(`Não foi possível baixar o CSV: ${err.message}`);
-        } finally {
-            setBaixandoCsv(false);
-        }
-    }
-
     async function salvarMovimentacao() {
         setSalvandoMovimentacao(true);
         try {
             await api.registrarMovimentacao(id, {
-                setorNovoId: setorSelecionado || null,
+                departamentoNovoId: departamentoSelecionado || null,
                 situacaoNova: situacaoSelecionada,
+                localizacaoNova: localizacaoSelecionada,
             });
             setEditandoMovimentacao(false);
             await carregar();
@@ -128,24 +114,42 @@ function DetalheDoItem() {
         }
     }
 
+    async function handleEnviarFoto(e) {
+        const arquivo = e.target.files?.[0];
+        e.target.value = ''; // permite escolher o mesmo arquivo de novo depois
+        if (!arquivo) return;
+
+        setEnviandoFoto(true);
+        try {
+            await api.enviarFoto(id, arquivo, 'cadastro');
+            await carregar();
+            toast.sucesso('Foto adicionada com sucesso.');
+        } catch (err) {
+            toast.erro(`Não foi possível enviar a foto: ${err.message}`);
+        } finally {
+            setEnviandoFoto(false);
+        }
+    }
+
+    async function handleExcluirFoto(foto) {
+        const confirmou = window.confirm('Excluir essa foto? Essa ação não pode ser desfeita.');
+        if (!confirmou) return;
+        try {
+            await api.excluirFoto(foto.id);
+            await carregar();
+            toast.sucesso('Foto excluída com sucesso.');
+        } catch (err) {
+            toast.erro(`Não foi possível excluir a foto: ${err.message}`);
+        }
+    }
+
     if (!item) return <div className="loading-shell">Carregando...</div>;
+
+    const fotosCadastro = (item.fotos ?? []).filter((f) => f.tipo === 'cadastro');
+    const fotosConfirmacao = (item.fotos ?? []).filter((f) => f.tipo === 'confirmacao');
 
     return (
         <div>
-            <p className="subtitle" style={{ marginBottom: 0, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
-                {item.codigo ?? 'Sem código ainda — gerado ao imprimir a etiqueta'}
-                {item.patrimonioDuplicado && <span className="badge badge-aviso">Etiqueta duplicada</span>}
-            </p>
-
-            {item.patrimonioDuplicado && (
-                <p className="form-hint" style={{ marginTop: 4, maxWidth: 560 }}>
-                    Essa etiqueta de patrimônio física ({item.codigo}) está colada em mais de um item —
-                    outro bem no sistema usa o mesmo número. Ao bipar essa etiqueta, o sistema mostra os
-                    itens pra escolher o certo. Vale conferir fisicamente e recolocar uma etiqueta nova
-                    num dos dois, se possível.
-                </p>
-            )}
-
             <div className="page-header" style={{ marginTop: 4 }}>
                 <div style={{ flex: 1, minWidth: 240 }}>
                     {editando ? (
@@ -188,14 +192,6 @@ function DetalheDoItem() {
                                         Editar
                                     </button>
                                 )}
-                                <button className="btn btn-secondary btn-sm" onClick={baixarCsv} disabled={baixandoCsv}>
-                                    {baixandoCsv ? 'Baixando...' : 'Baixar CSV'}
-                                </button>
-                                {podeEditar && (
-                                    <button className="btn btn-secondary btn-sm" onClick={() => setModalLoteAberto(true)}>
-                                        Adicionar a lote
-                                    </button>
-                                )}
                                 {podeExcluir && (
                                     <button className="btn btn-danger btn-sm" onClick={excluirItem} disabled={excluindo}>
                                         {excluindo ? 'Excluindo...' : 'Excluir'}
@@ -211,13 +207,22 @@ function DetalheDoItem() {
                 {editandoMovimentacao ? (
                     <>
                         <div className="form-group">
-                            <label className="form-label">Setor</label>
-                            <select className="form-control" value={setorSelecionado} onChange={(e) => setSetorSelecionado(e.target.value)}>
-                                <option value="">Sem setor</option>
-                                {setores.map((s) => (
-                                    <option key={s.id} value={s.id}>{s.nomeCompleto}</option>
-                                ))}
-                            </select>
+                            <label className="form-label">Departamento</label>
+                            <SeletorBusca
+                                opcoes={departamentos}
+                                valorId={departamentoSelecionado}
+                                onSelecionar={setDepartamentoSelecionado}
+                                placeholder="Buscar departamento..."
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label className="form-label">Localização física</label>
+                            <input
+                                className="form-control"
+                                value={localizacaoSelecionada}
+                                onChange={(e) => setLocalizacaoSelecionada(e.target.value)}
+                                placeholder="Ex: Bom Despacho — Sala CCO"
+                            />
                         </div>
                         <div className="form-group">
                             <label className="form-label">Situação</label>
@@ -239,12 +244,12 @@ function DetalheDoItem() {
                 ) : (
                     <>
                         <div className="info-row">
-                            <div className="info-row-label">Terminal</div>
-                            <div className="info-row-value">{ROTULOS_TERMINAL[item.setorAtual?.terminal] ?? '—'}</div>
+                            <div className="info-row-label">Departamento</div>
+                            <div className="info-row-value">{item.departamento?.nome ?? '—'}</div>
                         </div>
                         <div className="info-row">
-                            <div className="info-row-label">Setor atual</div>
-                            <div className="info-row-value">{item.setorAtual?.nome ?? '—'}</div>
+                            <div className="info-row-label">Localização física</div>
+                            <div className="info-row-value">{item.localizacaoFisica ?? '—'}</div>
                         </div>
                         <div className="info-row">
                             <div className="info-row-label">Situação</div>
@@ -254,17 +259,37 @@ function DetalheDoItem() {
                                 </span>
                             </div>
                         </div>
-                        <div className="info-row">
-                            <div className="info-row-label">Etiqueta</div>
-                            <div className="info-row-value">
-                                <span className={`badge ${item.etiquetaImpressa ? 'badge-bom' : 'badge-neutro'}`}>
-                                    {item.etiquetaImpressa ? 'Impressa' : 'Pendente'}
-                                </span>
-                            </div>
-                        </div>
                         <button className="btn btn-secondary btn-sm" style={{ marginTop: 12 }} onClick={() => setEditandoMovimentacao(true)}>
-                            Alterar setor / situação
+                            Alterar departamento / situação / localização
                         </button>
+                    </>
+                )}
+            </div>
+
+            <div className="section">
+                <h2>Fotos</h2>
+                <p className="subtitle">
+                    Foto de cadastro: referência do item. Foto de confirmação: evidência registrada durante
+                    uma auditoria de departamento.
+                </p>
+                <div className="fotos-grid" style={{ marginTop: 12 }}>
+                    {fotosCadastro.map((f) => (
+                        <FotoCard key={f.id} foto={f} urlBase={api.urlFoto} onExcluir={handleExcluirFoto} />
+                    ))}
+                    <label className="foto-upload-tile">
+                        {enviandoFoto ? 'Enviando...' : '+ Adicionar foto'}
+                        <input type="file" accept="image/*" onChange={handleEnviarFoto} disabled={enviandoFoto} hidden />
+                    </label>
+                </div>
+
+                {fotosConfirmacao.length > 0 && (
+                    <>
+                        <h2 style={{ marginTop: 24 }}>Fotos de confirmação (auditoria)</h2>
+                        <div className="fotos-grid" style={{ marginTop: 12 }}>
+                            {fotosConfirmacao.map((f) => (
+                                <FotoCard key={f.id} foto={f} urlBase={api.urlFoto} onExcluir={handleExcluirFoto} />
+                            ))}
+                        </div>
                     </>
                 )}
             </div>
@@ -276,7 +301,8 @@ function DetalheDoItem() {
                         <thead>
                             <tr>
                                 <th>Data</th>
-                                <th>Setor</th>
+                                <th>Departamento</th>
+                                <th>Localização</th>
                                 <th>Situação</th>
                                 <th>Usuário</th>
                             </tr>
@@ -285,97 +311,32 @@ function DetalheDoItem() {
                             {eventos.map((ev) => (
                                 <tr key={ev.id}>
                                     <td>{new Date(ev.timestampEvento).toLocaleString('pt-BR')}</td>
-                                    <td>{ev.setorNovo ? `${ROTULOS_TERMINAL[ev.setorNovo.terminal] ?? ev.setorNovo.terminal} — ${ev.setorNovo.nome}` : '—'}</td>
+                                    <td>{ev.departamentoNovo?.nome ?? '—'}</td>
+                                    <td>{ev.localizacaoNovaTexto ?? '—'}</td>
                                     <td>{ev.situacaoNova ? (ROTULOS_SITUACAO[ev.situacaoNova] ?? ev.situacaoNova) : '—'}</td>
                                     <td>{ev.usuario?.nome}</td>
                                 </tr>
                             ))}
                             {eventos.length === 0 && (
                                 <tr>
-                                    <td colSpan={4} className="table-empty">Nenhuma movimentação registrada ainda</td>
+                                    <td colSpan={5} className="table-empty">Nenhuma movimentação registrada ainda</td>
                                 </tr>
                             )}
                         </tbody>
                     </table>
                 </div>
             </div>
-
-            <ModalAdicionarALote
-                item={item}
-                aberto={modalLoteAberto}
-                onFechar={() => setModalLoteAberto(false)}
-                onAdicionado={carregar}
-            />
         </div>
     );
 }
 
-function ModalAdicionarALote({ item, aberto, onFechar, onAdicionado }) {
-    const toast = useToast();
-    const [lotes, setLotes] = useState([]);
-    const [loteId, setLoteId] = useState('');
-    const [carregando, setCarregando] = useState(false);
-    const [salvando, setSalvando] = useState(false);
-
-    useEffect(() => {
-        if (!aberto) return;
-        setLoteId('');
-        setCarregando(true);
-        api.listarLotes().then(setLotes).finally(() => setCarregando(false));
-    }, [aberto]);
-
-    async function handleAdicionar(e) {
-        e.preventDefault();
-        if (!loteId) return;
-
-        setSalvando(true);
-        try {
-            await api.adicionarItemALote(loteId, item.id);
-            onAdicionado();
-            onFechar();
-            toast.sucesso('Item adicionado ao lote com sucesso.');
-        } catch (err) {
-            toast.erro(`Não foi possível adicionar o item ao lote: ${err.message}`);
-        } finally {
-            setSalvando(false);
-        }
-    }
-
+function FotoCard({ foto, urlBase, onExcluir }) {
     return (
-        <Modal titulo={`Adicionar ${item.codigo} a um lote`} aberto={aberto} onFechar={onFechar}>
-            {carregando ? (
-                <div className="loading-shell" style={{ minHeight: 100 }}>Carregando...</div>
-            ) : (
-                <form onSubmit={handleAdicionar}>
-                    <div className="form-group">
-                        <label className="form-label">Lote</label>
-                        <select
-                            className="form-control"
-                            value={loteId}
-                            onChange={(e) => setLoteId(e.target.value)}
-                            required
-                        >
-                            <option value="">Selecione um lote...</option>
-                            {lotes.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                    #{l.id} — {new Date(l.criadoEm).toLocaleString('pt-BR')} ({l.quantidadeItens} itens)
-                                </option>
-                            ))}
-                        </select>
-                        {lotes.length === 0 && (
-                            <p className="subtitle" style={{ marginTop: 8 }}>Nenhum lote gerado ainda.</p>
-                        )}
-                    </div>
-                    <div className="modal-actions">
-                        <button type="button" className="btn btn-secondary" onClick={onFechar} disabled={salvando}>
-                            Cancelar
-                        </button>
-                        <button type="submit" className="btn btn-primary" disabled={salvando || !loteId}>
-                            {salvando ? 'Adicionando...' : 'Adicionar'}
-                        </button>
-                    </div>
-                </form>
-            )}
-        </Modal>
+        <div className="foto-card">
+            <img src={urlBase(foto.url)} alt="" />
+            <button type="button" className="foto-card-excluir" onClick={() => onExcluir(foto)} aria-label="Excluir foto">
+                ×
+            </button>
+        </div>
     );
 }

@@ -6,6 +6,25 @@ import Modal from '../../components/Modal';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../services/api';
 
+const ROTULOS_PAPEL = {
+    admin: 'Admin (TI)',
+    gerencia: 'Gerência',
+    supervisor: 'Supervisor(a)',
+    encarregado: 'Encarregado',
+    operador: 'Operador(a)',
+};
+
+const ROTULOS_TERMINAL = {
+    sao_joaquim: 'São Joaquim',
+    bom_despacho: 'Bom Despacho',
+    ferry_boat: 'Ferry Boat',
+};
+
+// Papéis que precisam de pelo menos um departamento atribuído —
+// admin/gerência têm visão global só pelo papel (ver escopoAcesso.js
+// no backend).
+const PAPEIS_COM_DEPARTAMENTO = ['supervisor', 'encarregado', 'operador'];
+
 export default function UsuariosPage() {
     return (
         <ProtectedRoute papeis={['admin']}>
@@ -17,16 +36,22 @@ export default function UsuariosPage() {
 function ListaDeUsuarios() {
     const toast = useToast();
     const [usuarios, setUsuarios] = useState([]);
+    const [departamentos, setDepartamentos] = useState([]);
     const [carregando, setCarregando] = useState(true);
 
     const [modalCriar, setModalCriar] = useState(false);
-    const [modalEditar, setModalEditar] = useState(null); // usuário sendo editado, ou null
-    const [modalSenha, setModalSenha] = useState(null); // usuário com a senha sendo trocada, ou null
+    const [modalEditar, setModalEditar] = useState(null);
+    const [modalSenha, setModalSenha] = useState(null);
 
     async function carregar() {
         setCarregando(true);
         try {
-            setUsuarios(await api.listarUsuarios());
+            const [listaUsuarios, listaDepartamentos] = await Promise.all([
+                api.listarUsuarios(),
+                api.listarDepartamentos(),
+            ]);
+            setUsuarios(listaUsuarios);
+            setDepartamentos(listaDepartamentos);
         } catch (err) {
             toast.erro(`Não foi possível carregar os usuários: ${err.message}`);
         } finally {
@@ -39,10 +64,6 @@ function ListaDeUsuarios() {
     }, []);
 
     async function handleAlterarStatus(usuario) {
-        // Confirmação explícita — ANTES, um clique sem querer aqui
-        // desativava a conta na hora, sem chance de desfazer (ver
-        // auditoria QA — 02/12/2026); o backend agora também recusa
-        // desativar/rebaixar o último admin ativo do sistema.
         const acao = usuario.ativo ? 'desativar' : 'ativar';
         const confirmou = window.confirm(`Tem certeza que quer ${acao} o usuário "${usuario.nome}"?`);
         if (!confirmou) return;
@@ -54,6 +75,11 @@ function ListaDeUsuarios() {
         } catch (err) {
             toast.erro(`Não foi possível alterar o status do usuário: ${err.message}`);
         }
+    }
+
+    function departamentosDoUsuario(u) {
+        if (!u.departamentos || u.departamentos.length === 0) return '—';
+        return u.departamentos.map((d) => d.nome).join(', ');
     }
 
     return (
@@ -79,8 +105,9 @@ function ListaDeUsuarios() {
                             <tr>
                                 <th>Nome</th>
                                 <th>Usuário</th>
-                                <th>Email</th>
                                 <th>Papel</th>
+                                <th>Terminal</th>
+                                <th>Departamento(s)</th>
                                 <th>Status</th>
                                 <th></th>
                             </tr>
@@ -90,8 +117,9 @@ function ListaDeUsuarios() {
                                 <tr key={u.id}>
                                     <td style={{ fontWeight: 600 }}>{u.nome}</td>
                                     <td>{u.usuario ?? <span className="subtitle">não definido</span>}</td>
-                                    <td>{u.email}</td>
-                                    <td><span className="badge badge-neutro">{u.papel}</span></td>
+                                    <td><span className="badge badge-neutro">{ROTULOS_PAPEL[u.papel] ?? u.papel}</span></td>
+                                    <td>{ROTULOS_TERMINAL[u.terminal] ?? u.terminal}</td>
+                                    <td>{departamentosDoUsuario(u)}</td>
                                     <td>
                                         <span className={`badge ${u.ativo ? 'badge-bom' : 'badge-ruim'}`}>
                                             {u.ativo ? 'Ativo' : 'Inativo'}
@@ -114,7 +142,7 @@ function ListaDeUsuarios() {
                             ))}
                             {usuarios.length === 0 && (
                                 <tr>
-                                    <td colSpan={6} className="table-empty">Nenhum usuário cadastrado</td>
+                                    <td colSpan={7} className="table-empty">Nenhum usuário cadastrado</td>
                                 </tr>
                             )}
                         </tbody>
@@ -124,11 +152,13 @@ function ListaDeUsuarios() {
 
             <ModalNovoUsuario
                 aberto={modalCriar}
+                departamentos={departamentos}
                 onFechar={() => setModalCriar(false)}
                 onCriado={() => { setModalCriar(false); carregar(); toast.sucesso('Usuário cadastrado com sucesso.'); }}
             />
             <ModalEditarUsuario
                 usuario={modalEditar}
+                departamentos={departamentos}
                 onFechar={() => setModalEditar(null)}
                 onSalvo={() => { setModalEditar(null); carregar(); toast.sucesso('Usuário atualizado com sucesso.'); }}
             />
@@ -141,28 +171,71 @@ function ListaDeUsuarios() {
     );
 }
 
-function ModalNovoUsuario({ aberto, onFechar, onCriado }) {
+// Checkboxes de departamento — só aparece/é obrigatório pra papéis
+// que precisam (ver PAPEIS_COM_DEPARTAMENTO acima).
+function SeletorDepartamentos({ departamentos, selecionados, onMudar }) {
+    function alternar(id) {
+        const idStr = String(id);
+        onMudar(
+            selecionados.includes(idStr)
+                ? selecionados.filter((d) => d !== idStr)
+                : [...selecionados, idStr]
+        );
+    }
+
+    return (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {departamentos.map((d) => (
+                <label
+                    key={d.id}
+                    className={`chip-checkbox${selecionados.includes(String(d.id)) ? ' selecionado' : ''}`}
+                >
+                    <input
+                        type="checkbox"
+                        checked={selecionados.includes(String(d.id))}
+                        onChange={() => alternar(d.id)}
+                        style={{ marginRight: 6 }}
+                    />
+                    {d.nome}
+                </label>
+            ))}
+            {departamentos.length === 0 && (
+                <p className="subtitle">Nenhum departamento cadastrado ainda.</p>
+            )}
+        </div>
+    );
+}
+
+function ModalNovoUsuario({ aberto, departamentos, onFechar, onCriado }) {
     const [nome, setNome] = useState('');
     const [usuario, setUsuario] = useState('');
     const [email, setEmail] = useState('');
     const [senha, setSenha] = useState('');
     const [papel, setPapel] = useState('operador');
+    const [terminal, setTerminal] = useState('sao_joaquim');
+    const [departamentoIds, setDepartamentoIds] = useState([]);
     const [erro, setErro] = useState(null);
     const [salvando, setSalvando] = useState(false);
 
-    // Limpa o formulário sempre que o modal é reaberto
     useEffect(() => {
         if (aberto) {
-            setNome(''); setUsuario(''); setEmail(''); setSenha(''); setPapel('operador'); setErro(null);
+            setNome(''); setUsuario(''); setEmail(''); setSenha('');
+            setPapel('operador'); setTerminal('sao_joaquim'); setDepartamentoIds([]); setErro(null);
         }
     }, [aberto]);
 
     async function handleSubmit(e) {
         e.preventDefault();
         setErro(null);
+
+        if (PAPEIS_COM_DEPARTAMENTO.includes(papel) && departamentoIds.length === 0) {
+            setErro('Esse papel precisa de pelo menos um departamento');
+            return;
+        }
+
         setSalvando(true);
         try {
-            await api.criarUsuario({ nome, usuario, email, senha, papel });
+            await api.criarUsuario({ nome, usuario, email, senha, papel, terminal, departamentoIds });
             onCriado();
         } catch (err) {
             setErro(err.message);
@@ -198,13 +271,28 @@ function ModalNovoUsuario({ aberto, onFechar, onCriado }) {
                     <input className="form-control" type="password" value={senha} onChange={(e) => setSenha(e.target.value)} required />
                 </div>
                 <div className="form-group">
-                    <label className="form-label">Papel</label>
-                    <select className="form-control" value={papel} onChange={(e) => setPapel(e.target.value)}>
-                        <option value="operador">Operador</option>
-                        <option value="cadastrador">Cadastrador</option>
-                        <option value="admin">Admin</option>
+                    <label className="form-label">Terminal</label>
+                    <select className="form-control" value={terminal} onChange={(e) => setTerminal(e.target.value)} required>
+                        {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
+                            <option key={valor} value={valor}>{rotulo}</option>
+                        ))}
                     </select>
                 </div>
+                <div className="form-group">
+                    <label className="form-label">Papel</label>
+                    <select className="form-control" value={papel} onChange={(e) => setPapel(e.target.value)}>
+                        {Object.entries(ROTULOS_PAPEL).map(([valor, rotulo]) => (
+                            <option key={valor} value={valor}>{rotulo}</option>
+                        ))}
+                    </select>
+                </div>
+                {PAPEIS_COM_DEPARTAMENTO.includes(papel) && (
+                    <div className="form-group">
+                        <label className="form-label">Departamento(s)</label>
+                        <SeletorDepartamentos departamentos={departamentos} selecionados={departamentoIds} onMudar={setDepartamentoIds} />
+                        <p className="form-hint">Supervisor(a) pode ter mais de um departamento.</p>
+                    </div>
+                )}
                 {erro && <p className="form-error">{erro}</p>}
                 <div className="modal-actions">
                     <button className="btn btn-accent" disabled={salvando}>
@@ -219,10 +307,12 @@ function ModalNovoUsuario({ aberto, onFechar, onCriado }) {
     );
 }
 
-function ModalEditarUsuario({ usuario, onFechar, onSalvo }) {
+function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
     const [nome, setNome] = useState('');
     const [nomeDeUsuario, setNomeDeUsuario] = useState('');
     const [papel, setPapel] = useState('operador');
+    const [terminal, setTerminal] = useState('sao_joaquim');
+    const [departamentoIds, setDepartamentoIds] = useState([]);
     const [erro, setErro] = useState(null);
     const [salvando, setSalvando] = useState(false);
 
@@ -231,6 +321,8 @@ function ModalEditarUsuario({ usuario, onFechar, onSalvo }) {
             setNome(usuario.nome);
             setNomeDeUsuario(usuario.usuario ?? '');
             setPapel(usuario.papel);
+            setTerminal(usuario.terminal ?? 'sao_joaquim');
+            setDepartamentoIds((usuario.departamentos ?? []).map((d) => String(d.id)));
             setErro(null);
         }
     }, [usuario]);
@@ -238,9 +330,15 @@ function ModalEditarUsuario({ usuario, onFechar, onSalvo }) {
     async function handleSubmit(e) {
         e.preventDefault();
         setErro(null);
+
+        if (PAPEIS_COM_DEPARTAMENTO.includes(papel) && departamentoIds.length === 0) {
+            setErro('Esse papel precisa de pelo menos um departamento');
+            return;
+        }
+
         setSalvando(true);
         try {
-            await api.atualizarUsuario(usuario.id, { nome, usuario: nomeDeUsuario, papel });
+            await api.atualizarUsuario(usuario.id, { nome, usuario: nomeDeUsuario, papel, terminal, departamentoIds });
             onSalvo();
         } catch (err) {
             setErro(err.message);
@@ -272,13 +370,27 @@ function ModalEditarUsuario({ usuario, onFechar, onSalvo }) {
                     <p className="form-hint">O email não pode ser alterado.</p>
                 </div>
                 <div className="form-group">
-                    <label className="form-label">Papel</label>
-                    <select className="form-control" value={papel} onChange={(e) => setPapel(e.target.value)}>
-                        <option value="operador">Operador</option>
-                        <option value="cadastrador">Cadastrador</option>
-                        <option value="admin">Admin</option>
+                    <label className="form-label">Terminal</label>
+                    <select className="form-control" value={terminal} onChange={(e) => setTerminal(e.target.value)}>
+                        {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
+                            <option key={valor} value={valor}>{rotulo}</option>
+                        ))}
                     </select>
                 </div>
+                <div className="form-group">
+                    <label className="form-label">Papel</label>
+                    <select className="form-control" value={papel} onChange={(e) => setPapel(e.target.value)}>
+                        {Object.entries(ROTULOS_PAPEL).map(([valor, rotulo]) => (
+                            <option key={valor} value={valor}>{rotulo}</option>
+                        ))}
+                    </select>
+                </div>
+                {PAPEIS_COM_DEPARTAMENTO.includes(papel) && (
+                    <div className="form-group">
+                        <label className="form-label">Departamento(s)</label>
+                        <SeletorDepartamentos departamentos={departamentos} selecionados={departamentoIds} onMudar={setDepartamentoIds} />
+                    </div>
+                )}
                 {erro && <p className="form-error">{erro}</p>}
                 <div className="modal-actions">
                     <button className="btn btn-primary" disabled={salvando}>

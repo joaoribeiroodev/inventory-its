@@ -12,12 +12,6 @@ const ROTULOS_SITUACAO = {
     ruim: 'Ruim',
 };
 
-const ROTULOS_TERMINAL = {
-    sao_joaquim: 'São Joaquim',
-    bom_despacho: 'Bom Despacho',
-    ferry_boat: 'Ferry Boat',
-};
-
 export default function ItensPage() {
     return (
         <ProtectedRoute>
@@ -30,26 +24,25 @@ function ListaDeItens() {
     const { usuario } = useAuth();
     const toast = useToast();
     const [itens, setItens] = useState([]);
-    const [setores, setSetores] = useState([]);
+    const [departamentos, setDepartamentos] = useState([]);
     const [busca, setBusca] = useState('');
-    const [terminal, setTerminal] = useState('');
-    const [setorId, setSetorId] = useState('');
+    const [departamentoId, setDepartamentoId] = useState('');
     const [situacao, setSituacao] = useState('');
     const [carregando, setCarregando] = useState(true);
     const [exportando, setExportando] = useState(false);
     const [selecionados, setSelecionados] = useState(new Set());
     const [excluindo, setExcluindo] = useState(false);
 
-    const podeCriar = usuario?.papel === 'admin' || usuario?.papel === 'cadastrador';
-    // Mesma regra do detalhe do item: só admin exclui.
-    const podeExcluir = usuario?.papel === 'admin';
-    const temFiltroAtivo = !!(busca || terminal || setorId || situacao);
+    // Qualquer papel operacional pode cadastrar (o escopo de
+    // departamento já é checado no backend) — ver itens.routes.js.
+    const podeCriar = true;
+    const podeExcluir = usuario?.papel === 'admin' || usuario?.papel === 'gerencia';
+    const temFiltroAtivo = !!(busca || departamentoId || situacao);
 
     function filtrosAtuais() {
         const filtros = {};
         if (busca.trim()) filtros.busca = busca.trim();
-        if (terminal) filtros.terminal = terminal;
-        if (setorId) filtros.setorId = setorId;
+        if (departamentoId) filtros.departamentoId = departamentoId;
         if (situacao) filtros.situacao = situacao;
         return filtros;
     }
@@ -66,40 +59,34 @@ function ListaDeItens() {
         }
     }
 
-    // Carrega a lista de setores uma vez, pro filtro por setor.
+    // Carrega a lista de departamentos uma vez, pro filtro — já vem
+    // restrita ao que o usuário tem acesso (ver escopoAcesso.js).
     useEffect(() => {
-        api.listarSetores().then(setSetores).catch(() => {});
+        api.listarDepartamentos().then(setDepartamentos).catch(() => {});
     }, []);
 
-    // Busca ao vivo: qualquer mudança nos filtros (texto, setor ou
-    // situação) recarrega a lista automaticamente, com um pequeno
-    // atraso pra não disparar uma requisição a cada letra digitada.
+    // Busca ao vivo: qualquer mudança nos filtros recarrega a lista
+    // automaticamente, com um pequeno atraso pra não disparar uma
+    // requisição a cada letra digitada.
     useEffect(() => {
         const timer = setTimeout(() => {
             carregar(filtrosAtuais());
         }, 300);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [busca, terminal, setorId, situacao]);
+    }, [busca, departamentoId, situacao]);
 
     function handleLimparFiltros() {
         setBusca('');
-        setTerminal('');
-        setSetorId('');
+        setDepartamentoId('');
         setSituacao('');
     }
 
-    // Texto curto descrevendo o filtro ativo, só pra exibir perto do
-    // botão de exportar e pro nome do arquivo baixado (ver
-    // api.baixarXlsxItens) — deixa claro o que vai sair na planilha
-    // sem precisar abrir o arquivo.
     function descricaoFiltro() {
         const partes = [];
-        if (setorId) {
-            const setor = setores.find((s) => String(s.id) === String(setorId));
-            if (setor) partes.push(setor.nomeCompleto ?? setor.nome);
-        } else if (terminal) {
-            partes.push(ROTULOS_TERMINAL[terminal] ?? terminal);
+        if (departamentoId) {
+            const departamento = departamentos.find((d) => String(d.id) === String(departamentoId));
+            if (departamento) partes.push(departamento.nome);
         }
         if (situacao) partes.push(ROTULOS_SITUACAO[situacao] ?? situacao);
         if (busca.trim()) partes.push(`"${busca.trim()}"`);
@@ -109,7 +96,7 @@ function ListaDeItens() {
     function slugify(texto) {
         return texto
             .normalize('NFD')
-            .replace(/[̀-ͯ]/g, '') // remove acentos
+            .replace(/[̀-ͯ]/g, '')
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/(^-|-$)/g, '');
@@ -145,7 +132,7 @@ function ListaDeItens() {
 
     async function handleExcluirSelecionados() {
         const confirmou = window.confirm(
-            `Excluir ${selecionados.size} item(ns) selecionado(s)? Isso apaga também o histórico de movimentação deles. Essa ação não pode ser desfeita.`
+            `Excluir ${selecionados.size} item(ns) selecionado(s)? Isso apaga também o histórico de movimentação e as fotos deles. Essa ação não pode ser desfeita.`
         );
         if (!confirmou) return;
 
@@ -188,31 +175,17 @@ function ListaDeItens() {
                 <div className="form-group" style={{ flex: '1 1 260px', minWidth: 220, marginBottom: 0 }}>
                     <input
                         className="form-control"
-                        placeholder="Buscar por código, etiqueta ou descrição..."
+                        placeholder="Buscar por descrição, categoria ou localização..."
                         value={busca}
                         onChange={(e) => setBusca(e.target.value)}
                     />
                 </div>
-                <div className="form-group" style={{ flex: '0 1 170px', minWidth: 150, marginBottom: 0 }}>
-                    <select
-                        className="form-control"
-                        value={terminal}
-                        onChange={(e) => { setTerminal(e.target.value); setSetorId(''); }}
-                    >
-                        <option value="">Todos os terminais</option>
-                        {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
-                            <option key={valor} value={valor}>{rotulo}</option>
+                <div className="form-group" style={{ flex: '0 1 200px', minWidth: 170, marginBottom: 0 }}>
+                    <select className="form-control" value={departamentoId} onChange={(e) => setDepartamentoId(e.target.value)}>
+                        <option value="">Todos os departamentos</option>
+                        {departamentos.map((d) => (
+                            <option key={d.id} value={d.id}>{d.nome}</option>
                         ))}
-                    </select>
-                </div>
-                <div className="form-group" style={{ flex: '0 1 200px', minWidth: 160, marginBottom: 0 }}>
-                    <select className="form-control" value={setorId} onChange={(e) => setSetorId(e.target.value)}>
-                        <option value="">Todos os setores</option>
-                        {setores
-                            .filter((s) => !terminal || s.terminal === terminal)
-                            .map((s) => (
-                                <option key={s.id} value={s.id}>{s.nomeCompleto ?? s.nome}</option>
-                            ))}
                     </select>
                 </div>
                 <div className="form-group" style={{ flex: '0 1 160px', minWidth: 140, marginBottom: 0 }}>
@@ -266,12 +239,11 @@ function ListaDeItens() {
                                         />
                                     </th>
                                 )}
-                                <th>Código</th>
                                 <th>Descrição</th>
-                                <th>Terminal</th>
-                                <th>Setor</th>
+                                <th>Departamento</th>
+                                <th>Localização física</th>
                                 <th>Situação</th>
-                                <th>Etiqueta</th>
+                                <th>Fotos</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -283,40 +255,31 @@ function ListaDeItens() {
                                                 type="checkbox"
                                                 checked={selecionados.has(item.id)}
                                                 onChange={() => alternarSelecao(item.id)}
-                                                aria-label={`Selecionar item ${item.codigo ?? item.id}`}
+                                                aria-label={`Selecionar item ${item.descricao}`}
                                             />
                                         </td>
                                     )}
                                     <td>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <Link href={`/itens/${item.id}`} style={{ color: 'var(--color-primary)', fontWeight: 600, textDecoration: 'none' }}>
-                                                {item.codigo ?? 'Sem código ainda'}
-                                            </Link>
-                                            {item.patrimonioDuplicado && (
-                                                <span className="badge badge-aviso" title="Essa etiqueta física está colada em mais de um item">
-                                                    Duplicado
-                                                </span>
-                                            )}
-                                        </div>
+                                        <Link href={`/itens/${item.id}`} style={{ color: 'var(--color-primary)', fontWeight: 600, textDecoration: 'none' }}>
+                                            {item.descricao}
+                                        </Link>
+                                        {item.categoria && <div className="subtitle" style={{ fontSize: 12 }}>{item.categoria}</div>}
                                     </td>
-                                    <td>{item.descricao}</td>
-                                    <td>{item.setorAtual ? (ROTULOS_TERMINAL[item.setorAtual.terminal] ?? item.setorAtual.terminal) : '—'}</td>
-                                    <td>{item.setorAtual?.nome ?? '—'}</td>
+                                    <td>{item.departamento?.nome ?? '—'}</td>
+                                    <td>{item.localizacaoFisica ?? '—'}</td>
                                     <td>
                                         <span className={`badge badge-${item.situacaoAtual}`}>
                                             {ROTULOS_SITUACAO[item.situacaoAtual] ?? item.situacaoAtual}
                                         </span>
                                     </td>
                                     <td>
-                                        <span className={`badge ${item.etiquetaImpressa ? 'badge-bom' : 'badge-neutro'}`}>
-                                            {item.etiquetaImpressa ? 'Impressa' : 'Pendente'}
-                                        </span>
+                                        <span className="badge badge-neutro">{item.fotos?.length ?? 0}</span>
                                     </td>
                                 </tr>
                             ))}
                             {itens.length === 0 && (
                                 <tr>
-                                    <td colSpan={podeExcluir ? 7 : 6} className="table-empty">Nenhum item encontrado</td>
+                                    <td colSpan={podeExcluir ? 6 : 5} className="table-empty">Nenhum item encontrado</td>
                                 </tr>
                             )}
                         </tbody>

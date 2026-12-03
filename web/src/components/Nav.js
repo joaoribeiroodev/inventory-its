@@ -5,11 +5,27 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '../contexts/AuthContext';
 
-const LINKS = [
-    { href: '/scanner', label: 'Bipar' },
+const ROTULOS_PAPEL = {
+    admin: 'Admin',
+    gerencia: 'Gerência',
+    supervisor: 'Supervisor(a)',
+    encarregado: 'Encarregado',
+    operador: 'Operador(a)',
+};
+
+const LINKS_BASE = [
     { href: '/itens', label: 'Itens' },
-    { href: '/setores', label: 'Setores' },
-    { href: '/lotes', label: 'Etiquetas' },
+    { href: '/auditoria', label: 'Auditoria' },
+];
+
+// Departamentos/Usuários/Monitoramento são configuração de sistema —
+// só admin (TI) tem acesso, mesmo gerência (que já vê o inventário
+// de todos os departamentos) não entra aqui (ver seção 2.4 da
+// proposta de reformulação).
+const LINKS_ADMIN = [
+    { href: '/departamentos', label: 'Departamentos' },
+    { href: '/usuarios', label: 'Usuários' },
+    { href: '/logs', label: 'Monitoramento' },
 ];
 
 export default function Nav() {
@@ -19,10 +35,7 @@ export default function Nav() {
 
     if (!usuario) return null;
 
-    const links =
-        usuario.papel === 'admin'
-            ? [...LINKS, { href: '/usuarios', label: 'Usuários' }, { href: '/logs', label: 'Monitoramento' }]
-            : LINKS;
+    const links = usuario.papel === 'admin' ? [...LINKS_BASE, ...LINKS_ADMIN] : LINKS_BASE;
 
     function isAtivo(href) {
         return pathname === href || pathname.startsWith(`${href}/`);
@@ -57,7 +70,7 @@ export default function Nav() {
 
                 <div className="nav-links nav-links-desktop">
                     <div className="nav-user">
-                        <span className="nav-user-badge">{usuario.papel}</span>
+                        <span className="nav-user-badge">{ROTULOS_PAPEL[usuario.papel] ?? usuario.papel}</span>
                         <span>{usuario.nome}</span>
                     </div>
                     <button className="btn btn-secondary btn-sm" onClick={logout}>
@@ -88,7 +101,7 @@ export default function Nav() {
                     </Link>
                 ))}
                 <div className="nav-user" style={{ margin: '8px 0', color: 'rgba(255,255,255,0.85)' }}>
-                    <span className="nav-user-badge">{usuario.papel}</span>
+                    <span className="nav-user-badge">{ROTULOS_PAPEL[usuario.papel] ?? usuario.papel}</span>
                     <span>{usuario.nome}</span>
                 </div>
                 <button className="btn btn-secondary btn-sm" onClick={() => { fecharMenu(); logout(); }}>
