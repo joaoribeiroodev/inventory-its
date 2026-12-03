@@ -150,7 +150,12 @@ p {
 }
 
 body:has(.sidebar) .page {
-    max-width: 1180px;
+    /* bem mais larga que o valor sem sidebar (1100px) — essas
+       páginas são sobretudo tabelas, que ficam melhores aproveitando
+       o espaço disponível em vez de um texto limitado a ~70 colunas
+       de leitura. Formulários/cards que precisam de uma largura
+       menor (ex.: "Novo item") já definem a própria max-width. */
+    max-width: 1600px;
 }
 
 @media (min-width: 960px) {
