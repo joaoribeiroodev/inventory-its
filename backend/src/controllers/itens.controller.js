@@ -269,6 +269,29 @@ const criar = asyncHandler(async (req, res) => {
         include: { departamento: true },
     });
 
+    // Primeiro evento do histórico de movimentação do item — registra
+    // automaticamente quem cadastrou, quando e em qual departamento o
+    // item nasceu, do mesmo jeito que um EventoMovimentacao normal
+    // (ver registrarMovimentacao abaixo), só sem "anterior" porque o
+    // item ainda não existia. Sem isso, "Histórico de movimentação"
+    // ficava vazio até a primeira movimentação manual, mesmo o item já
+    // tendo um responsável e uma situação inicial desde o cadastro.
+    await prisma.eventoMovimentacao.create({
+        data: {
+            uuidEvento: crypto.randomUUID(),
+            itemId: item.id,
+            usuarioId: parseId(req.usuario.id, 'usuarioId'),
+            departamentoAnteriorId: null,
+            departamentoNovoId: item.departamentoId,
+            localizacaoAnteriorTexto: null,
+            localizacaoNovaTexto: item.localizacaoFisica,
+            situacaoAnterior: null,
+            situacaoNova: item.situacaoAtual,
+            observacao: 'Cadastro do item',
+            timestampEvento: item.criadoEm,
+        },
+    });
+
     registrarEvento({
         nivel: 'sucesso',
         origem: req.origemCliente,

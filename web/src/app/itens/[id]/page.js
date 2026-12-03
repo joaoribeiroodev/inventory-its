@@ -53,10 +53,15 @@ function DetalheDoItem() {
 
     const podeEditar = true; // escopo de departamento já é checado no backend
     const podeExcluir = usuario?.papel === 'admin' || usuario?.papel === 'gerencia';
+    // Histórico de movimentação é visível só de encarregado(a) pra
+    // cima — mesma trava aplicada no backend (ver itens.routes.js);
+    // aqui só evita a chamada à API (que voltaria 403) e esconde a
+    // seção pra quem não pode ver.
+    const podeVerHistorico = ['admin', 'gerencia', 'supervisor', 'encarregado'].includes(usuario?.papel);
 
     async function carregar() {
         const itemAtual = await api.buscarItem(id);
-        const historico = await api.buscarHistoricoItem(id);
+        const historico = podeVerHistorico ? await api.buscarHistoricoItem(id) : [];
         setItem(itemAtual);
         setEventos(historico);
         setDescricao(itemAtual.descricao);
@@ -69,10 +74,14 @@ function DetalheDoItem() {
     }
 
     useEffect(() => {
+        // AuthContext carrega o usuário de forma assíncrona
+        // (localStorage) — precisa re-rodar quando ele chegar, senão
+        // "podeVerHistorico" fica calculado com usuario ainda null e a
+        // seção de histórico não aparece nem pra quem tem acesso.
         carregar();
         api.listarDepartamentos().then(setDepartamentos).catch(() => {});
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [id]);
+    }, [id, usuario?.papel]);
 
     async function salvarEdicao() {
         try {
@@ -336,38 +345,40 @@ function DetalheDoItem() {
                 )}
             </div>
 
-            <div className="section">
-                <h2>Histórico de movimentação</h2>
-                <div className="table-wrap" style={{ marginTop: 12 }}>
-                    <table className="table-responsive-stack">
-                        <thead>
-                            <tr>
-                                <th>Data</th>
-                                <th>Departamento</th>
-                                <th>Localização</th>
-                                <th>Situação</th>
-                                <th>Usuário</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {eventos.map((ev) => (
-                                <tr key={ev.id}>
-                                    <td data-label="Data">{new Date(ev.timestampEvento).toLocaleString('pt-BR')}</td>
-                                    <td data-label="Departamento">{ev.departamentoNovo?.nome ?? '—'}</td>
-                                    <td data-label="Localização">{ev.localizacaoNovaTexto ?? '—'}</td>
-                                    <td data-label="Situação">{ev.situacaoNova ? (ROTULOS_SITUACAO[ev.situacaoNova] ?? ev.situacaoNova) : '—'}</td>
-                                    <td data-label="Usuário">{ev.usuario?.nome}</td>
-                                </tr>
-                            ))}
-                            {eventos.length === 0 && (
+            {podeVerHistorico && (
+                <div className="section">
+                    <h2>Histórico de movimentação</h2>
+                    <div className="table-wrap" style={{ marginTop: 12 }}>
+                        <table className="table-responsive-stack">
+                            <thead>
                                 <tr>
-                                    <td colSpan={5} className="table-empty">Nenhuma movimentação registrada ainda</td>
+                                    <th>Data</th>
+                                    <th>Departamento</th>
+                                    <th>Localização</th>
+                                    <th>Situação</th>
+                                    <th>Usuário</th>
                                 </tr>
-                            )}
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                {eventos.map((ev) => (
+                                    <tr key={ev.id}>
+                                        <td data-label="Data">{new Date(ev.timestampEvento).toLocaleString('pt-BR')}</td>
+                                        <td data-label="Departamento">{ev.departamentoNovo?.nome ?? '—'}</td>
+                                        <td data-label="Localização">{ev.localizacaoNovaTexto ?? '—'}</td>
+                                        <td data-label="Situação">{ev.situacaoNova ? (ROTULOS_SITUACAO[ev.situacaoNova] ?? ev.situacaoNova) : '—'}</td>
+                                        <td data-label="Usuário">{ev.usuario?.nome}</td>
+                                    </tr>
+                                ))}
+                                {eventos.length === 0 && (
+                                    <tr>
+                                        <td colSpan={5} className="table-empty">Nenhuma movimentação registrada ainda</td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            </div>
+            )}
         </div>
     );
 }

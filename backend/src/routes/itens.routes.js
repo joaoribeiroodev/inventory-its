@@ -10,7 +10,10 @@ router.get('/sync', itens.sync);
 router.get('/exportar/xlsx', itens.exportarXlsx);
 router.get('/', itens.listar);
 router.get('/:id', itens.buscarPorId);
-router.get('/:id/eventos', itens.listarHistorico);
+// Histórico de movimentação é visível só de encarregado(a) pra cima —
+// operador(a) cadastra/opera itens, mas não enxerga o histórico
+// completo (quem mexeu, quando, de onde pra onde).
+router.get('/:id/eventos', autorizar('admin', 'gerencia', 'supervisor', 'encarregado'), itens.listarHistorico);
 
 // Cadastro/edição/movimentação: todo papel operacional pode, dentro
 // do escopo de departamento que já é checado no controller — não
