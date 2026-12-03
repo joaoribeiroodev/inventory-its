@@ -171,6 +171,47 @@ function ListaDeItens() {
                 </div>
             </div>
 
+            {!carregando && itens.length > 0 && (
+                <div className="stat-cards">
+                    <div className="stat-card">
+                        <span className="stat-card-icone">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M21 8 12 3 3 8l9 5 9-5Z" />
+                                <path d="M3 8v8l9 5 9-5V8" />
+                            </svg>
+                        </span>
+                        <span>
+                            <div className="stat-card-valor">{itens.length}</div>
+                            <div className="stat-card-rotulo">{temFiltroAtivo ? 'nesta busca' : 'itens cadastrados'}</div>
+                        </span>
+                    </div>
+                    <div className="stat-card stat-bom">
+                        <span className="stat-card-icone">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M20 6 9 17l-5-5" />
+                            </svg>
+                        </span>
+                        <span>
+                            <div className="stat-card-valor">{itens.filter((i) => i.situacaoAtual === 'bom').length}</div>
+                            <div className="stat-card-rotulo">em bom estado</div>
+                        </span>
+                    </div>
+                    <div className="stat-card stat-ruim">
+                        <span className="stat-card-icone">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 9v4" />
+                                <path d="M10.3 3.9 2.5 17a1.5 1.5 0 0 0 1.3 2.2h16.4a1.5 1.5 0 0 0 1.3-2.2L13.7 3.9a1.5 1.5 0 0 0-2.6 0Z" />
+                                <path d="M12 16.2h.01" />
+                            </svg>
+                        </span>
+                        <span>
+                            <div className="stat-card-valor">{itens.filter((i) => i.situacaoAtual === 'ruim').length}</div>
+                            <div className="stat-card-rotulo">em mau estado</div>
+                        </span>
+                    </div>
+                </div>
+            )}
+
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 4 }}>
                 <div className="form-group" style={{ flex: '1 1 260px', minWidth: 220, marginBottom: 0 }}>
                     <input

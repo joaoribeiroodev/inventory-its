@@ -24,11 +24,19 @@
     --color-primary: #0a3254;
     --color-primary-dark: #082a46;
     --color-primary-light: #14507f;
+    /* Verde: reservado pro significado "bom/confirmado/selecionado"
+       (badge de situação, chip selecionado, card de auditoria
+       confirmada) — nunca pra ação de marca genérica, pra não misturar
+       "isso deu certo" com "clique aqui". A cor de marca/CTA principal
+       é o azul-esverdeado abaixo (nome vem da linha d'água de um
+       navio — a empresa é de travessia marítima). */
     --color-accent: #7cc142;
     --color-accent-dark: #5fa82e;
     --color-accent-light: #e8f5db;
     --color-waterline: #1c7c8c;
     --color-waterline-bg: #e2f1f3;
+    --color-waterline-light: #49b4c4;
+    --color-waterline-dark: #125865;
 
     --color-bg: #eef2f5;
     --color-surface: #ffffff;
@@ -58,9 +66,21 @@
     --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
         Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
     --font-display: 'Space Grotesk', var(--font-sans);
-    --sidebar-width: 236px;
+    --sidebar-width: 224px;
+    --sidebar-gap: 14px;
     --topbar-height: 56px;
     --header-height: 64px;
+    --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }
 
 * {
@@ -115,6 +135,18 @@ p {
     max-width: 1100px;
     margin: 0 auto;
     padding: 24px 20px 64px;
+    animation: page-entrar 0.3s ease-out;
+}
+
+@keyframes page-entrar {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
 }
 
 body:has(.sidebar) .page {
@@ -123,7 +155,10 @@ body:has(.sidebar) .page {
 
 @media (min-width: 960px) {
     body:has(.sidebar) .page {
-        margin-left: var(--sidebar-width);
+        /* largura da sidebar + a folga flutuante dos dois lados dela
+           (ver .sidebar) — sem isso o conteúdo invadiria o respiro
+           que tira a sidebar de ser um "bloco colado na borda". */
+        margin-left: calc(var(--sidebar-width) + var(--sidebar-gap) * 2);
         padding-top: 32px;
     }
 }
@@ -140,7 +175,7 @@ body:has(.sidebar) .page {
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 20px;
+    margin-bottom: 24px;
 }
 
 .page-header-actions {
@@ -174,7 +209,7 @@ body:has(.sidebar) .page {
     position: fixed;
     inset: 0 auto 0 0;
     width: var(--sidebar-width);
-    background: linear-gradient(180deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
+    background: linear-gradient(165deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
     display: flex;
     flex-direction: column;
     z-index: 30;
@@ -185,6 +220,13 @@ body:has(.sidebar) .page {
 @media (min-width: 960px) {
     .sidebar {
         transform: none;
+        /* Flutuante, não uma parede colada na borda: folga nos três
+           lados livres + cantos arredondados + sombra própria, pra
+           parecer um painel pousado sobre o fundo em vez de um bloco
+           estrutural da tela. */
+        inset: var(--sidebar-gap) auto var(--sidebar-gap) var(--sidebar-gap);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
     }
 }
 
@@ -259,29 +301,38 @@ body:has(.sidebar) .page {
     color: rgba(255, 255, 255, 0.78);
     font-weight: 500;
     font-size: 14px;
-    padding: 10px;
+    padding: 10px 10px 10px 13px;
     border-radius: var(--radius-sm);
-    transition: background 0.15s, color 0.15s;
+    transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast), padding-left var(--transition-fast);
 }
 
 .sidebar-link svg {
     flex-shrink: 0;
     opacity: 0.85;
+    transition: opacity var(--transition-fast);
 }
 
 .sidebar-link:hover {
     background: rgba(255, 255, 255, 0.08);
     color: #fff;
+    padding-left: 16px;
 }
 
+/* Item ativo: faixa fina na borda esquerda + fundo translúcido, em
+   vez de um bloco sólido preenchido — marca onde você está sem
+   virar um botão pesado dentro da navegação. O verde continua só
+   pra "bom/confirmado"; aqui quem marca é o azul-esverdeado de
+   marca (ver nota em :root). */
 .sidebar-link.active {
-    background: var(--color-accent);
-    color: var(--color-primary-dark);
+    background: rgba(73, 180, 196, 0.16);
+    color: #fff;
     font-weight: 600;
+    box-shadow: inset 3px 0 0 0 var(--color-waterline-light);
 }
 
 .sidebar-link.active svg {
     opacity: 1;
+    color: var(--color-waterline-light);
 }
 
 .sidebar-footer {
@@ -465,9 +516,15 @@ body:has(.sidebar) .page {
     color: #fff;
 }
 
+/* Cor de marca/CTA (ver nota em :root) — não é a mesma cor do
+   "bom" semântico, de propósito. */
 .btn-accent {
-    background: var(--color-accent);
-    color: var(--color-primary-dark);
+    background: var(--color-waterline);
+    color: #fff;
+}
+
+.btn-accent:hover:not(:disabled) {
+    background: var(--color-waterline-dark);
 }
 
 .btn-secondary {
@@ -556,6 +613,69 @@ body:has(.sidebar) .page {
     transition: box-shadow 0.15s;
 }
 
+/* ---------- cards de estatística (resumo no topo de uma lista) ---------- */
+/* Uma lista pura de itens, sem nenhum resumo, lê como planilha —
+   esses 3 números dão um ponto de entrada rápido ("quantos tenho,
+   quantos estão ruins") antes de mergulhar na tabela. */
+
+.stat-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.stat-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    padding: 14px 16px;
+    transition: box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.stat-card:hover {
+    box-shadow: var(--shadow);
+    transform: translateY(-1px);
+}
+
+.stat-card-icone {
+    flex-shrink: 0;
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--color-waterline-bg);
+    color: var(--color-waterline);
+}
+
+.stat-card.stat-bom .stat-card-icone {
+    background: var(--color-accent-light);
+    color: var(--color-accent-dark);
+}
+
+.stat-card.stat-ruim .stat-card-icone {
+    background: var(--color-ruim-bg);
+    color: var(--color-ruim);
+}
+
+.stat-card-valor {
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.1;
+}
+
+.stat-card-rotulo {
+    font-size: 12.5px;
+    color: var(--color-text-muted);
+}
+
 /* ---------- table ---------- */
 /* De propósito, mais "plana" que .card: uma tabela de dados não é
    um cartão decorativo, é a grade de trabalho principal da tela —
@@ -579,25 +699,28 @@ table {
 
 thead th {
     text-align: left;
-    padding: 12px 16px;
+    padding: 13px 16px;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
     color: var(--color-text-muted);
-    background: #f8f9fb;
     border-bottom: 1px solid var(--color-border);
     white-space: nowrap;
 }
 
 tbody td {
-    padding: 12px 16px;
+    padding: 13px 16px;
     border-bottom: 1px solid var(--color-border);
     font-size: 14px;
 }
 
 tbody tr:last-child td {
     border-bottom: none;
+}
+
+tbody tr {
+    transition: background-color var(--transition-fast);
 }
 
 tbody tr:hover {
