@@ -70,12 +70,37 @@ async function recomputarCacheItem(tx, itemId) {
  * fallback — bipagem de etiqueta foi removida (ver proposta de
  * reformulação), então todo evento chega com itemId.
  */
+// Achado de auditoria 04/12/2026: sem limite nenhum, um lote gigante
+// consumia CPU/memória/conexões numa chamada só — lote por sincronização
+// (não por dia; o app pode chamar de novo logo em seguida se sobrar fila).
+const LIMITE_LOTE_EVENTOS = 100;
+
 const sincronizar = asyncHandler(async (req, res) => {
     const { dispositivoIdentificador, eventos } = req.body;
 
     if (!dispositivoIdentificador || !Array.isArray(eventos)) {
         return res.status(400).json({
             erro: 'Informe dispositivoIdentificador e um array de eventos',
+        });
+    }
+    if (eventos.length > LIMITE_LOTE_EVENTOS) {
+        return res.status(400).json({
+            erro: `Lote excede o limite de ${LIMITE_LOTE_EVENTOS} eventos por sincronização — envie em lotes menores`,
+        });
+    }
+
+    // Achado de auditoria 04/12/2026: o upsert antigo só olhava pro
+    // "identificador" do dispositivo, sem checar se ele já pertencia a
+    // OUTRO usuário — nesse caso, a sincronização passava normalmente e
+    // associava a atividade de uma conta ao dispositivo registrado por
+    // outra. Agora, se o identificador já existe com outro dono, a
+    // sincronização é recusada em vez de reatribuir silenciosamente.
+    const dispositivoExistente = await prisma.dispositivo.findUnique({
+        where: { identificador: dispositivoIdentificador },
+    });
+    if (dispositivoExistente && dispositivoExistente.usuarioId.toString() !== String(req.usuario.id)) {
+        return res.status(403).json({
+            erro: 'Esse dispositivo já está registrado para outro usuário — faça logout/login novamente no app',
         });
     }
 

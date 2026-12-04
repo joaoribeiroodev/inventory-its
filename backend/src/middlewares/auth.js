@@ -1,7 +1,48 @@
 const { verificarToken } = require('../utils/jwt');
+const prisma = require('../lib/prisma');
+
+// Achado de auditoria 04/12/2026 (P1): o papel/departamentos/ativo
+// ficavam congelados dentro do JWT por até 30 dias (ver utils/jwt.js)
+// — desativar uma conta ou mudar o papel/departamento dela pelo
+// painel não tinha efeito nenhum enquanto o token antigo não
+// expirasse. Em vez de reescrever toda a autenticação pra
+// refresh-token/revogação de sessão (trabalho grande), revalidamos o
+// estado ATUAL do usuário no banco a cada requisição autenticada — e
+// cacheamos por poucos segundos (CACHE_TTL_MS) pra não virar uma
+// query extra em toda chamada da API.
+const CACHE_TTL_MS = 5000;
+const cacheEstadoUsuario = new Map(); // usuarioId (string) -> { dados, expiraEm }
+
+async function buscarEstadoAtual(usuarioId) {
+    const agora = Date.now();
+    const emCache = cacheEstadoUsuario.get(usuarioId);
+    if (emCache && emCache.expiraEm > agora) {
+        return emCache.dados;
+    }
+
+    const usuario = await prisma.usuario.findUnique({
+        where: { id: BigInt(usuarioId) },
+        select: {
+            ativo: true,
+            papel: true,
+            departamentos: { select: { departamentoId: true } },
+        },
+    });
+
+    const dados = usuario
+        ? {
+              ativo: usuario.ativo,
+              papel: usuario.papel,
+              departamentoIds: usuario.departamentos.map((d) => d.departamentoId.toString()),
+          }
+        : null;
+
+    cacheEstadoUsuario.set(usuarioId, { dados, expiraEm: agora + CACHE_TTL_MS });
+    return dados;
+}
 
 // Exige um token JWT válido no header Authorization: Bearer <token>
-function autenticar(req, res, next) {
+async function autenticar(req, res, next) {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -10,17 +51,35 @@ function autenticar(req, res, next) {
 
     const token = authHeader.substring('Bearer '.length);
 
+    let payload;
     try {
-        const payload = verificarToken(token);
+        payload = verificarToken(token);
+    } catch (err) {
+        return res.status(401).json({ erro: 'Token inválido ou expirado' });
+    }
+
+    try {
+        const estadoAtual = await buscarEstadoAtual(payload.sub);
+        if (!estadoAtual) {
+            return res.status(401).json({ erro: 'Usuário não encontrado' });
+        }
+        if (!estadoAtual.ativo) {
+            return res.status(401).json({ erro: 'Conta desativada' });
+        }
+
         req.usuario = {
             id: payload.sub,
-            papel: payload.papel,
+            // papel/departamentos vêm do banco (revalidados agora), não
+            // da claim do token — uma mudança de papel ou de
+            // departamento feita no painel vale em até CACHE_TTL_MS,
+            // não em até 30 dias.
+            papel: estadoAtual.papel,
             nome: payload.nome,
-            departamentoIds: payload.departamentoIds ?? [],
+            departamentoIds: estadoAtual.departamentoIds,
         };
         next();
     } catch (err) {
-        return res.status(401).json({ erro: 'Token inválido ou expirado' });
+        next(err);
     }
 }
 
@@ -30,7 +89,10 @@ function autenticar(req, res, next) {
 // Usada em rotas que aceitam tanto chamadas autenticadas quanto
 // anônimas — ex: POST /logs, que o app/painel pode chamar para
 // relatar um erro mesmo antes de completar o login (ex: falha de
-// conexão na própria tela de login).
+// conexão na própria tela de login). Não revalida no banco (é
+// best-effort, só pra rotular o log) — se o token for válido mas a
+// conta tiver sido desativada nesse meio tempo, ainda assim rotula o
+// evento; não é uma rota que concede acesso a nada sensível.
 function autenticarOpcional(req, res, next) {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {

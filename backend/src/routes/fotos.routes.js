@@ -7,7 +7,11 @@ const router = Router();
 
 router.use(autenticar);
 
-router.post('/itens/:id/fotos', upload.single('foto'), fotos.enviar);
+// autorizarUploadFoto roda ANTES do multer — ver comentário no
+// controller (achado de auditoria 04/12/2026): sem essa ordem, o
+// multer gravava o arquivo em disco antes de qualquer checagem de
+// permissão.
+router.post('/itens/:id/fotos', fotos.autorizarUploadFoto, upload.single('foto'), fotos.enviar);
 router.delete('/fotos/:id', fotos.excluir);
 
 module.exports = router;

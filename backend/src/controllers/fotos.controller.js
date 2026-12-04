@@ -3,25 +3,20 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 const { podeOperarDepartamento } = require('../utils/escopoAcesso');
+const { assinarUrlFoto } = require('../utils/assinaturaFoto');
 
 const TIPOS_VALIDOS = ['cadastro', 'confirmacao'];
 
-// POST /itens/:id/fotos — multipart/form-data, campo "foto" (ver
-// rota) + campo "tipo" ("cadastro" ou "confirmacao" — ver model Foto
-// no schema.prisma). Substitui a bipagem de etiqueta como mecanismo
-// de confirmação: "confirmacao" é a evidência usada pelo Modo
-// Auditoria de Departamento; "cadastro" é só a foto de referência do
-// item, atualizável a qualquer momento.
-const enviar = asyncHandler(async (req, res) => {
+// Middleware que roda ANTES do multer (ver fotos.routes.js) — achado
+// de auditoria 04/12/2026: antes, o multer já gravava o arquivo em
+// disco e só DEPOIS o controller checava se o usuário tinha acesso
+// ao departamento do item — ou seja, qualquer conta autenticada
+// conseguia fazer o servidor escrever um arquivo em disco mesmo sem
+// permissão nenhuma sobre aquele item (só não virava um registro no
+// banco). Agora a checagem de item/departamento acontece primeiro; o
+// multer (e a gravação em disco) só roda se passar daqui.
+const autorizarUploadFoto = asyncHandler(async (req, res, next) => {
     const itemId = parseId(req.params.id);
-    const tipo = req.body.tipo;
-
-    if (!req.file) {
-        return res.status(400).json({ erro: 'Envie uma imagem no campo "foto"' });
-    }
-    if (!TIPOS_VALIDOS.includes(tipo)) {
-        return res.status(400).json({ erro: 'Tipo de foto inválido (use "cadastro" ou "confirmacao")' });
-    }
 
     const item = await prisma.item.findUnique({ where: { id: itemId } });
     if (!item) {
@@ -31,16 +26,40 @@ const enviar = asyncHandler(async (req, res) => {
         return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
     }
 
+    req.itemAutorizado = item; // evita buscar de novo em enviar()
+    next();
+});
+
+// POST /itens/:id/fotos — multipart/form-data, campo "foto" (ver
+// rota) + campo "tipo" ("cadastro" ou "confirmacao" — ver model Foto
+// no schema.prisma). Substitui a bipagem de etiqueta como mecanismo
+// de confirmação: "confirmacao" é a evidência usada pelo Modo
+// Auditoria de Departamento; "cadastro" é só a foto de referência do
+// item, atualizável a qualquer momento.
+const enviar = asyncHandler(async (req, res) => {
+    const tipo = req.body.tipo;
+    const item = req.itemAutorizado; // já validado por autorizarUploadFoto() (ver rota)
+    const itemId = item.id;
+
+    if (!req.file) {
+        return res.status(400).json({ erro: 'Envie uma imagem no campo "foto"' });
+    }
+    if (!TIPOS_VALIDOS.includes(tipo)) {
+        return res.status(400).json({ erro: 'Tipo de foto inválido (use "cadastro" ou "confirmacao")' });
+    }
+
     const foto = await prisma.foto.create({
         data: {
             itemId,
             usuarioId: parseId(req.usuario.id, 'usuarioId'),
             tipo,
-            // Caminho servido estaticamente (ver app.js — "/uploads").
-            // Guardar só o nome do arquivo não bastaria pra montar a
-            // URL completa no cliente; guardar a URL absoluta aqui
-            // prenderia ao domínio de hoje. Meio-termo: caminho
-            // relativo à própria API.
+            // Caminho servido via rota assinada (ver app.js e
+            // utils/assinaturaFoto.js) — guardamos o caminho RELATIVO
+            // cru no banco (sem assinatura, que expira); a assinatura é
+            // calculada na hora de responder ao cliente (ver
+            // assinarUrlFoto(), usado aqui e em itens.controller.js),
+            // nunca persistida, porque teria que ser recalculada de
+            // qualquer forma quando expirasse.
             url: `/uploads/${req.file.filename}`,
         },
     });
@@ -55,7 +74,7 @@ const enviar = asyncHandler(async (req, res) => {
         rota: `POST /itens/${req.params.id}/fotos`,
     });
 
-    res.status(201).json(foto);
+    res.status(201).json({ ...foto, url: assinarUrlFoto(foto.url) });
 });
 
 // DELETE /fotos/:id — remove o registro (e o arquivo em disco).
@@ -84,4 +103,4 @@ const excluir = asyncHandler(async (req, res) => {
     res.status(204).end();
 });
 
-module.exports = { enviar, excluir, TIPOS_VALIDOS };
+module.exports = { autorizarUploadFoto, enviar, excluir, TIPOS_VALIDOS };

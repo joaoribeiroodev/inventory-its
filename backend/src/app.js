@@ -6,11 +6,13 @@ BigInt.prototype.toJSON = function () {
     return this.toString();
 };
 
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const routes = require('./routes');
 const { errorHandler } = require('./middlewares/errorHandler');
 const { PASTA_UPLOADS } = require('./utils/uploadFotos');
+const { assinaturaValida } = require('./utils/assinaturaFoto');
 
 const app = express();
 
@@ -45,11 +47,32 @@ app.use((req, res, next) => {
 
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
-// Fotos de cadastro/confirmação (ver fotos.controller.js) — servidas
-// como arquivo estático direto, sem passar pela API/autenticação:
-// são imagens de equipamento, não dado sensível, e isso evita ter
-// que proxyar binário grande pela API em toda visualização.
-app.use('/uploads', express.static(PASTA_UPLOADS));
+// Fotos de cadastro/confirmação (ver fotos.controller.js). Achado de
+// auditoria 04/12/2026: isso era express.static puro, sem
+// autenticação nenhuma — qualquer um com a URL (fácil de enumerar)
+// abria a foto de item de qualquer departamento, logado ou não.
+//
+// Uma tag <img> não manda header Authorization, então a rota não pode
+// exigir Bearer token como as outras — em vez disso, exige uma
+// assinatura (HMAC) + validade curta embutidas na própria URL (ver
+// utils/assinaturaFoto.js), geradas pela API só depois de checar
+// podeOperarDepartamento (ver itens.controller.js e
+// fotos.controller.js). Um link sem assinatura válida ou expirado
+// nunca serve o arquivo, mesmo sabendo o nome exato.
+app.get('/uploads/:nomeArquivo', (req, res) => {
+    const nomeArquivo = path.basename(req.params.nomeArquivo); // nunca confiar no param cru (path traversal)
+    const { exp, sig } = req.query;
+
+    if (!assinaturaValida(nomeArquivo, exp, sig)) {
+        return res.status(403).json({ erro: 'Link da foto inválido ou expirado' });
+    }
+
+    res.sendFile(path.join(PASTA_UPLOADS, nomeArquivo), (err) => {
+        if (err && !res.headersSent) {
+            res.status(404).json({ erro: 'Foto não encontrada' });
+        }
+    });
+});
 
 app.use('/api', routes);
 

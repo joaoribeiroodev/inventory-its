@@ -6,8 +6,34 @@ const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 const { filtroDepartamento, podeOperarDepartamento } = require('../utils/escopoAcesso');
 const { ROTULOS_TERMINAL } = require('../utils/terminal');
+const { assinarUrlFoto } = require('../utils/assinaturaFoto');
 
 const TERMINAIS_VALIDOS = Object.keys(ROTULOS_TERMINAL);
+
+// Achado de auditoria 04/12/2026: /uploads virou uma rota assinada
+// (ver app.js), então toda vez que a API devolve um item com fotos,
+// precisa trocar a url crua salva no banco por uma versão assinada e
+// com validade — ver utils/assinaturaFoto.js.
+function comFotosAssinadas(item) {
+    if (!item?.fotos) return item;
+    return { ...item, fotos: item.fotos.map((foto) => ({ ...foto, url: assinarUrlFoto(foto.url) })) };
+}
+
+// Teto de segurança pra GET /itens e /itens/sync (achado de auditoria
+// 04/12/2026: hoje não existe limite nenhum, o que deixa o custo da
+// consulta crescer sem controle junto com o inventário). Isso NÃO é a
+// paginação de verdade por cursor prevista pro contrato /api/v1 do
+// app mobile novo (ver docs/construcao_app_mobile.md, Fase 1) — é só
+// um limite duro pra essas duas rotas não aceitarem um "me dê tudo"
+// ilimitado enquanto essa reformulação maior não chega.
+const LIMITE_PADRAO_ITENS = 500;
+const LIMITE_MAXIMO_ITENS = 2000;
+
+function limiteParaConsulta(valorQuery) {
+    const valor = Number.parseInt(valorQuery, 10);
+    if (!Number.isFinite(valor) || valor <= 0) return LIMITE_PADRAO_ITENS;
+    return Math.min(valor, LIMITE_MAXIMO_ITENS);
+}
 
 // Reformulação 02/12/2026 (ver backend/prisma/schema.prisma):
 //  - "codigo"/"numeroEtiqueta"/"patrimonioDuplicado"/"etiquetaImpressa"
@@ -61,9 +87,10 @@ const listar = asyncHandler(async (req, res) => {
         where: construirFiltro(req.usuario, req.query),
         include: { departamento: true, fotos: true },
         orderBy: { criadoEm: 'desc' },
+        take: limiteParaConsulta(req.query.limit),
     });
 
-    res.json(itens);
+    res.json(itens.map(comFotosAssinadas));
 });
 
 // GET /itens/exportar/xlsx — relatório da lista de itens em planilha
@@ -168,6 +195,8 @@ const sync = asyncHandler(async (req, res) => {
             departamentoId: true,
             departamento: { select: { id: true, nome: true } },
         },
+        orderBy: { id: 'asc' },
+        take: limiteParaConsulta(req.query.limit),
     });
 
     res.json(
@@ -198,7 +227,7 @@ const buscarPorId = asyncHandler(async (req, res) => {
         return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
     }
 
-    res.json(item);
+    res.json(comFotosAssinadas(item));
 });
 
 // GET /itens/:id/eventos — histórico completo (buscado sob demanda,
@@ -437,6 +466,16 @@ const excluir = asyncHandler(async (req, res) => {
     if (!item) {
         return res.status(404).json({ erro: 'Item não encontrado' });
     }
+    // Faltava essa checagem (achado de auditoria 04/12/2026): a rota
+    // libera admin E gerência, mas gerência hoje é escopada por
+    // departamento igual supervisor (decisão de 03/12) — sem isso,
+    // uma gerência conseguia excluir item de QUALQUER departamento só
+    // sabendo o ID, mesmo sem acesso a ele. Toda outra função deste
+    // arquivo (criar/atualizar/movimentar/buscarPorId) já checa isso;
+    // excluir/excluirVarios eram as únicas exceções.
+    if (!podeOperarDepartamento(req.usuario, item.departamentoId)) {
+        return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
+    }
 
     await prisma.item.delete({ where: { id: itemId } });
 
@@ -466,29 +505,45 @@ const excluirVarios = asyncHandler(async (req, res) => {
 
     const ids = itemIds.map((id) => parseId(id, 'itemId'));
 
-    const itensParaExcluir = await prisma.item.findMany({
+    const encontrados = await prisma.item.findMany({
         where: { id: { in: ids } },
         include: { departamento: true },
     });
 
-    const resultado = await prisma.item.deleteMany({ where: { id: { in: ids } } });
+    // Mesmo achado da exclusão individual (ver excluir() acima): a
+    // rota libera admin/gerência por papel, mas gerência é escopada
+    // por departamento. Em vez de rejeitar o lote inteiro quando um
+    // ID está fora do escopo, separamos os que podem ser excluídos
+    // dos que não podem — admin nunca cai no segundo grupo (visão
+    // global), então isso só afeta gerência tentando um ID de fora.
+    const autorizados = encontrados.filter((item) => podeOperarDepartamento(req.usuario, item.departamentoId));
+    const idsAutorizados = autorizados.map((item) => item.id);
+    const idsIgnorados = encontrados
+        .filter((item) => !podeOperarDepartamento(req.usuario, item.departamentoId))
+        .map((item) => item.id.toString());
 
-    const listaDetalhada = itensParaExcluir
+    const resultado = idsAutorizados.length > 0
+        ? await prisma.item.deleteMany({ where: { id: { in: idsAutorizados } } })
+        : { count: 0 };
+
+    const listaDetalhada = autorizados
         .map((i) => `#${i.id} — "${i.descricao}"${i.departamento ? ` — ${i.departamento.nome}` : ''}`)
         .join('\n');
 
     registrarEvento({
-        nivel: 'sucesso',
+        nivel: idsIgnorados.length > 0 ? 'aviso' : 'sucesso',
         origem: req.origemCliente,
         acao: 'excluir_itens_lote',
-        mensagem: `${req.usuario.nome} excluiu ${resultado.count} item(ns) em lote`,
+        mensagem: `${req.usuario.nome} excluiu ${resultado.count} item(ns) em lote${
+            idsIgnorados.length > 0 ? ` (${idsIgnorados.length} ignorado(s) por falta de acesso ao departamento)` : ''
+        }`,
         detalhes: listaDetalhada || null,
         usuarioId: req.usuario.id,
         usuarioNome: req.usuario.nome,
         rota: 'POST /itens/excluir-lote',
     });
 
-    res.json({ excluidos: resultado.count });
+    res.json({ excluidos: resultado.count, ignorados: idsIgnorados });
 });
 
 module.exports = {
