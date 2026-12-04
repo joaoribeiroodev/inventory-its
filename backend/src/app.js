@@ -10,6 +10,7 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const routes = require('./routes');
+const routesV1 = require('./routes/v1');
 const { errorHandler } = require('./middlewares/errorHandler');
 const { PASTA_UPLOADS } = require('./utils/uploadFotos');
 const { assinaturaValida } = require('./utils/assinaturaFoto');
@@ -73,6 +74,18 @@ app.get('/uploads/:nomeArquivo', (req, res) => {
         }
     });
 });
+
+// Fase 1 da reformulação do app mobile (ver
+// docs/construcao_app_mobile.md §6 e routes/v1/index.js) — contrato
+// versionado, sem mudar nada do /api clássico que o painel web já usa.
+//
+// IMPORTANTE: precisa ser montado ANTES de "/api" — o Express casa
+// "/api" com qualquer sub-caminho, incluindo "/api/v1/...", então se
+// "/api" viesse primeiro ele capturaria as chamadas de /api/v1 (e
+// caía no router.use(autenticar) de fotos.routes.js, montado em "/"
+// dentro de routes/index.js, rejeitando com "Token não informado"
+// antes mesmo de chegar nas rotas de v1 de verdade).
+app.use('/api/v1', routesV1);
 
 app.use('/api', routes);
 

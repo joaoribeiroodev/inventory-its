@@ -219,4 +219,8 @@ const sincronizar = asyncHandler(async (req, res) => {
     res.json({ resultados });
 });
 
-module.exports = { sincronizar };
+// Exportado pra ser reaproveitado por mobile.controller.js
+// (POST /api/v1/mobile/operations, tipo MOVIMENTACAO) — mesma lógica
+// de recálculo, pra não ter duas implementações divergentes do que é
+// "o estado atual de um item" a partir do histórico de eventos.
+module.exports = { sincronizar, recomputarCacheItem };

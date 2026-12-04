@@ -26,10 +26,11 @@ const storage = multer.diskStorage({
 });
 
 const TIPOS_ACEITOS = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+const LIMITE_TAMANHO_FOTO_BYTES = 12 * 1024 * 1024; // 12MB — foto de celular cabe folgado
 
 const upload = multer({
     storage,
-    limits: { fileSize: 12 * 1024 * 1024 }, // 12MB — foto de celular cabe folgado
+    limits: { fileSize: LIMITE_TAMANHO_FOTO_BYTES },
     fileFilter: (req, file, cb) => {
         if (!TIPOS_ACEITOS.includes(file.mimetype)) {
             return cb(new Error('Formato de imagem não suportado (use JPEG, PNG, WEBP ou HEIC)'));
@@ -38,4 +39,9 @@ const upload = multer({
     },
 });
 
-module.exports = { upload, PASTA_UPLOADS };
+// TIPOS_ACEITOS/LIMITE_TAMANHO_FOTO_BYTES exportados pra serem
+// informados ao app mobile em GET /api/v1/mobile/bootstrap (ver
+// mobile.controller.js) — o app precisa saber esses limites ANTES de
+// tentar enviar uma foto grande demais ou num formato não aceito,
+// não só descobrir depois de um upload rejeitado.
+module.exports = { upload, PASTA_UPLOADS, TIPOS_ACEITOS, LIMITE_TAMANHO_FOTO_BYTES };

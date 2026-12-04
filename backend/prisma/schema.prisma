@@ -183,6 +183,15 @@ model Item {
 
   situacaoAtual Situacao @default(bom) @map("situacao_atual")
 
+  // Fase 1 da reformulação do app mobile (ver
+  // docs/construcao_app_mobile.md, §5.2/§6.4): número incrementado a
+  // cada alteração cadastral ou de movimentação — é o "baseVersion"
+  // que o app mobile envia numa operação offline, pra servidor
+  // detectar conflito (alguém mudou o item no meio do tempo em que o
+  // app ficou offline) em vez de aceitar "o último pacote que
+  // chegou" como regra geral.
+  versao Int @default(1)
+
   criadoPor    BigInt?   @map("criado_por")
   criadoEm     DateTime  @default(now()) @map("criado_em")
   atualizadoEm DateTime  @default(now()) @updatedAt @map("atualizado_em")
@@ -260,6 +269,43 @@ model Foto {
 
   @@map("fotos")
   @@index([itemId, tipo])
+}
+
+// Tombstone de item excluído (ver docs/construcao_app_mobile.md
+// §5.1): o app mobile só sabe que um item sumiu do servidor se isso
+// for informado explicitamente no pull incremental — não dá pra
+// esperar que ele "descubra por ausência" numa lista que de outra
+// forma só cresce. Criado no mesmo momento em que o item é excluído
+// (ver itens.controller.js excluir()/excluirVarios()); não tem FK
+// pro item porque o item já não existe mais nessa hora.
+model ItemRemovido {
+  id             BigInt   @id
+  departamentoId BigInt   @map("departamento_id")
+  removidoEm     DateTime @default(now()) @map("removido_em")
+
+  @@map("itens_removidos")
+  @@index([removidoEm])
+}
+
+// Garante idempotência de POST /api/v1/mobile/operations (ver
+// docs/construcao_app_mobile.md §6.3): o app mobile pode reenviar a
+// mesma operação várias vezes (rede caiu antes de receber a
+// resposta, por exemplo) — o operationId como chave primária faz o
+// servidor reconhecer um reenvio e devolver o resultado já
+// calculado ("already_applied") em vez de aplicar a operação de novo.
+model OperacaoMobile {
+  operationId   String   @id @map("operation_id") @db.Char(36)
+  dispositivoId BigInt   @map("dispositivo_id")
+  usuarioId     BigInt   @map("usuario_id")
+  tipo          String   @db.VarChar(30)
+  itemId        BigInt?  @map("item_id")
+  status        String   @db.VarChar(20)
+  serverVersion Int?     @map("server_version")
+  motivo        String?  @db.VarChar(255)
+  criadoEm      DateTime @default(now()) @map("criado_em")
+
+  @@map("operacoes_mobile")
+  @@index([dispositivoId])
 }
 
 enum NivelLog {

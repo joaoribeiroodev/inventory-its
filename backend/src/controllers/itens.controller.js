@@ -361,6 +361,11 @@ const atualizar = asyncHandler(async (req, res) => {
             ...(observacoes !== undefined ? { observacoes } : {}),
             ...(terminal !== undefined ? { terminal: terminal || null } : {}),
             ...(localizacaoFisica !== undefined ? { localizacaoFisica: localizacaoFisica?.trim() || null } : {}),
+            // Fase 1 da reformulação do app mobile — ver comentário no
+            // schema (Item.versao): toda alteração cadastral ou de
+            // movimentação incrementa a versão, que é o "baseVersion"
+            // usado pra detectar conflito numa operação offline.
+            versao: { increment: 1 },
         },
         include: { departamento: true },
     });
@@ -437,6 +442,7 @@ const registrarMovimentacao = asyncHandler(async (req, res) => {
             ...(departamentoNovoId !== undefined ? { departamentoId: departamentoNovoIdValido } : {}),
             ...(situacaoNova ? { situacaoAtual: situacaoNova } : {}),
             ...(localizacaoNova !== undefined ? { localizacaoFisica: localizacaoNova?.trim() || null } : {}),
+            versao: { increment: 1 }, // ver comentário equivalente em atualizar()
         },
         include: { departamento: true },
     });
@@ -477,7 +483,14 @@ const excluir = asyncHandler(async (req, res) => {
         return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
     }
 
-    await prisma.item.delete({ where: { id: itemId } });
+    // Fase 1 da reformulação do app mobile: grava o tombstone ANTES de
+    // apagar o item, na mesma transação — é assim que o pull
+    // incremental do app (GET /api/v1/mobile/sync) fica sabendo que
+    // esse item sumiu, em vez de só parar de aparecer silenciosamente.
+    await prisma.$transaction([
+        prisma.itemRemovido.create({ data: { id: item.id, departamentoId: item.departamentoId } }),
+        prisma.item.delete({ where: { id: itemId } }),
+    ]);
 
     const localItem = item.departamento ? ` (estava em "${item.departamento.nome}")` : '';
 
@@ -522,8 +535,15 @@ const excluirVarios = asyncHandler(async (req, res) => {
         .filter((item) => !podeOperarDepartamento(req.usuario, item.departamentoId))
         .map((item) => item.id.toString());
 
+    // Mesmo tombstone da exclusão individual (ver excluir() acima),
+    // aplicado a cada item do lote antes de apagar.
     const resultado = idsAutorizados.length > 0
-        ? await prisma.item.deleteMany({ where: { id: { in: idsAutorizados } } })
+        ? await prisma.$transaction(async (tx) => {
+              await tx.itemRemovido.createMany({
+                  data: autorizados.map((item) => ({ id: item.id, departamentoId: item.departamentoId })),
+              });
+              return tx.item.deleteMany({ where: { id: { in: idsAutorizados } } });
+          })
         : { count: 0 };
 
     const listaDetalhada = autorizados
@@ -557,4 +577,9 @@ module.exports = {
     registrarMovimentacao,
     excluir,
     excluirVarios,
+    // Reexportados pra reaproveitar em mobile.controller.js (GET
+    // /api/v1/mobile/bootstrap) sem duplicar as mesmas listas.
+    SITUACOES_VALIDAS,
+    TERMINAIS_VALIDOS,
+    comFotosAssinadas,
 };

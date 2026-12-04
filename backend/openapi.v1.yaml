@@ -1,0 +1,487 @@
+openapi: 3.0.3
+info:
+  title: inventory-its API
+  version: "1.0"
+  description: >
+    Contrato versionado da API do inventory-its (Fase 1 da reformulação
+    do app mobile — ver docs/construcao_app_mobile.md). Cobre os
+    recursos de domínio compartilhados entre painel web e app mobile
+    (Item, Departamento, Evento, Foto, Usuário) e os endpoints
+    exclusivos do app mobile (bootstrap, sync, operations).
+
+    Este documento cobre o essencial do contrato pra orientar a
+    construção do app mobile — não é gerado automaticamente a partir
+    do código, então qualquer mudança de rota precisa manter os dois
+    em sincronia manualmente (igual já acontece entre schema.prisma e
+    schema.sql).
+servers:
+  - url: /api/v1
+    description: Contrato versionado (web e mobile)
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      summary: Login (painel web ou app mobile)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identificador, senha]
+              properties:
+                identificador:
+                  type: string
+                  description: Nome de usuário ou e-mail
+                senha:
+                  type: string
+      responses:
+        "200":
+          description: Login bem-sucedido
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  usuario:
+                    $ref: "#/components/schemas/Usuario"
+        "401":
+          description: Credenciais inválidas
+
+  /mobile/bootstrap:
+    get:
+      summary: Estado inicial completo pro app mobile operar offline
+      description: >
+        Uma única chamada que substitui as antigas chamadas separadas
+        de setores/lotes (que nem existem mais) — ver
+        docs/construcao_app_mobile.md §6.1.
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 200
+            maximum: 500
+      responses:
+        "200":
+          description: Estado inicial
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MobileBootstrap"
+
+  /mobile/sync:
+    get:
+      summary: Pull incremental (itens alterados/criados + tombstones de itens removidos)
+      description: >
+        O cursor é opaco e emitido pelo próprio servidor na resposta
+        anterior (bootstrap ou sync) — o app nunca constrói um cursor
+        a partir do relógio do aparelho. Ver
+        docs/construcao_app_mobile.md §6.2.
+      parameters:
+        - name: cursor
+          in: query
+          schema:
+            type: string
+          description: Cursor opaco devolvido pela chamada anterior (bootstrap ou sync). Omitir na primeira chamada.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 200
+            maximum: 500
+      responses:
+        "200":
+          description: Página incremental
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MobileSyncPage"
+
+  /mobile/operations:
+    post:
+      summary: Push idempotente de operações feitas offline
+      description: >
+        Lote de no máximo 50 operações (ver
+        docs/construcao_app_mobile.md §6.3). Cada operação é
+        identificada por um operationId (UUID) gerado no app — reenviar
+        a mesma operação (ex: rede caiu antes da resposta chegar) nunca
+        aplica duas vezes, o servidor reconhece pelo operationId e
+        devolve o resultado já calculado.
+
+        Nesta Fase 1, só o tipo MOVIMENTACAO é aplicado de fato.
+        CONFERENCIA (com foto), CRIAR_ITEM e EDITAR_ITEM offline fazem
+        parte do contrato mas ainda são rejeitados explicitamente
+        ("tipo ainda não suportado nesta versão da API") até a Fase 2 —
+        ver docs/construcao_app_mobile.md, Ordem de implementação.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dispositivoIdentificador, operacoes]
+              properties:
+                dispositivoIdentificador:
+                  type: string
+                  description: Identificador estável do aparelho (ver docs/construcao_app_mobile.md §8 — dispositivo é vinculado ao usuário, não pode ser reusado por outra conta)
+                operacoes:
+                  type: array
+                  maxItems: 50
+                  items:
+                    $ref: "#/components/schemas/OperacaoMobile"
+      responses:
+        "200":
+          description: Resultado por operação (mesma ordem não é garantida — correlacionar por operationId)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resultados:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ResultadoOperacao"
+        "400":
+          description: Lote inválido ou acima do limite
+        "403":
+          description: Dispositivo já registrado para outro usuário
+
+  /itens:
+    get:
+      summary: Lista de itens (escopo de departamento aplicado automaticamente)
+      parameters:
+        - name: departamentoId
+          in: query
+          schema: { type: string }
+        - name: situacao
+          in: query
+          schema: { type: string, enum: [bom, ruim] }
+        - name: busca
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 500, maximum: 2000 }
+      responses:
+        "200":
+          description: Lista de itens
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Item"
+    post:
+      summary: Cadastrar item (exige conexão)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NovoItem"
+      responses:
+        "201":
+          description: Item criado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "403":
+          description: Sem acesso ao departamento informado
+
+  /itens/{id}:
+    get:
+      summary: Detalhe completo de um item
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      responses:
+        "200":
+          description: Item
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "403":
+          description: Sem acesso ao departamento do item
+        "404":
+          description: Item não encontrado
+    put:
+      summary: Editar cadastro (exige conexão — sem resolução de conflito offline nesta fase)
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EdicaoItem"
+      responses:
+        "200":
+          description: Item atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+    delete:
+      summary: Excluir item (não é ação do app mobile — ver docs/construcao_app_mobile.md §3)
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      responses:
+        "204":
+          description: Excluído
+        "403":
+          description: Sem acesso ao departamento do item
+
+  /itens/{id}/movimentar:
+    post:
+      summary: Registrar movimentação (departamento/situação/localização) — versão "online" do que a operação MOVIMENTACAO faz offline
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayloadMovimentacao"
+      responses:
+        "200":
+          description: Item atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+
+  /itens/{id}/fotos:
+    post:
+      summary: Enviar foto (cadastro ou confirmação)
+      parameters:
+        - $ref: "#/components/parameters/ItemId"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [foto, tipo]
+              properties:
+                foto:
+                  type: string
+                  format: binary
+                tipo:
+                  type: string
+                  enum: [cadastro, confirmacao]
+      responses:
+        "201":
+          description: Foto registrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Foto"
+        "403":
+          description: Sem acesso ao departamento do item (checado ANTES de gravar o arquivo — ver auditoria 04/12/2026)
+
+  /departamentos:
+    get:
+      summary: Lista de departamentos autorizados pro usuário
+      responses:
+        "200":
+          description: Lista de departamentos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Departamento"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ItemId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+
+  schemas:
+    Usuario:
+      type: object
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        papel:
+          type: string
+          enum: [admin, gerencia, supervisor, encarregado, operador]
+        departamentoIds:
+          type: array
+          items: { type: string }
+
+    Departamento:
+      type: object
+      properties:
+        id: { type: string }
+        nome: { type: string }
+
+    Foto:
+      type: object
+      properties:
+        id: { type: string }
+        itemId: { type: string }
+        tipo: { type: string, enum: [cadastro, confirmacao] }
+        url:
+          type: string
+          description: Caminho assinado e com validade curta (HMAC + exp) — nunca uma URL pública permanente. Ver utils/assinaturaFoto.js.
+        criadoEm: { type: string, format: date-time }
+
+    Item:
+      type: object
+      properties:
+        id: { type: string }
+        descricao: { type: string }
+        categoria: { type: string, nullable: true }
+        observacoes: { type: string, nullable: true }
+        departamentoId: { type: string }
+        departamento: { $ref: "#/components/schemas/Departamento" }
+        terminal:
+          type: string
+          nullable: true
+          enum: [sao_joaquim, bom_despacho, ferry_boat]
+        localizacaoFisica: { type: string, nullable: true }
+        situacaoAtual: { type: string, enum: [bom, ruim] }
+        versao:
+          type: integer
+          description: baseVersion — ver docs/construcao_app_mobile.md §5.2/§6.4
+        fotos:
+          type: array
+          items: { $ref: "#/components/schemas/Foto" }
+        criadoEm: { type: string, format: date-time }
+        atualizadoEm: { type: string, format: date-time }
+
+    NovoItem:
+      type: object
+      required: [descricao, departamentoId]
+      properties:
+        descricao: { type: string }
+        categoria: { type: string }
+        observacoes: { type: string }
+        departamentoId: { type: string }
+        terminal: { type: string, enum: [sao_joaquim, bom_despacho, ferry_boat] }
+        localizacaoFisica: { type: string }
+        situacaoInicial: { type: string, enum: [bom, ruim] }
+
+    EdicaoItem:
+      type: object
+      properties:
+        descricao: { type: string }
+        categoria: { type: string }
+        observacoes: { type: string }
+        terminal: { type: string, enum: [sao_joaquim, bom_despacho, ferry_boat] }
+        localizacaoFisica: { type: string }
+
+    PayloadMovimentacao:
+      type: object
+      properties:
+        departamentoNovoId: { type: string }
+        situacaoNova: { type: string, enum: [bom, ruim] }
+        localizacaoNova: { type: string }
+        observacao: { type: string }
+
+    OperacaoMobile:
+      type: object
+      required: [operationId, tipo]
+      properties:
+        operationId:
+          type: string
+          format: uuid
+          description: Gerado no app — mesmo valor em reenvios (garante idempotência)
+        tipo:
+          type: string
+          enum: [MOVIMENTACAO, CONFERENCIA, CRIAR_ITEM, EDITAR_ITEM, FOTO]
+          description: Só MOVIMENTACAO é aplicado nesta Fase 1 — ver descrição do endpoint.
+        itemId:
+          type: string
+          description: Obrigatório pra MOVIMENTACAO
+        baseVersion:
+          type: integer
+          description: Item.versao que o app viu por último — obrigatório pra MOVIMENTACAO (ver conflito otimista)
+        payload:
+          $ref: "#/components/schemas/PayloadMovimentacao"
+
+    ResultadoOperacao:
+      type: object
+      properties:
+        operationId: { type: string }
+        status:
+          type: string
+          enum: [applied, already_applied, conflict, rejected]
+        serverVersion:
+          type: integer
+          nullable: true
+        motivo:
+          type: string
+          nullable: true
+        itemAtual:
+          allOf:
+            - $ref: "#/components/schemas/Item"
+          nullable: true
+          description: Presente só quando status=conflict — estado atual do item pro app decidir o que fazer.
+
+    MobileBootstrap:
+      type: object
+      properties:
+        usuario: { $ref: "#/components/schemas/Usuario" }
+        departamentos:
+          type: array
+          items: { $ref: "#/components/schemas/Departamento" }
+        configuracao:
+          type: object
+          properties:
+            situacoesValidas:
+              type: array
+              items: { type: string }
+            terminaisValidos:
+              type: array
+              items: { type: string }
+            limiteLoteOperacoes: { type: integer }
+            fotoTiposAceitos:
+              type: array
+              items: { type: string }
+            fotoTamanhoMaximoBytes: { type: integer }
+        versaoMinimaApp: { type: string }
+        itensIniciais:
+          type: array
+          items: { $ref: "#/components/schemas/Item" }
+        removidos:
+          type: array
+          items: { $ref: "#/components/schemas/ItemRemovido" }
+        cursor: { type: string }
+        temMais: { type: boolean }
+
+    MobileSyncPage:
+      type: object
+      properties:
+        itens:
+          type: array
+          items: { $ref: "#/components/schemas/Item" }
+        removidos:
+          type: array
+          items: { $ref: "#/components/schemas/ItemRemovido" }
+        cursor: { type: string }
+        temMais: { type: boolean }
+
+    ItemRemovido:
+      type: object
+      properties:
+        id: { type: string }
+        departamentoId: { type: string }
