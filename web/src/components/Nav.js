@@ -70,6 +70,12 @@ const Icone = {
             <path d="M12 9v4M12 16.2v.1" />
         </svg>
     ),
+    telemetria: (p) => (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}>
+            <path d="M3 3v18h18" />
+            <path d="M7 15l4-4 3 3 5-6" />
+        </svg>
+    ),
     sair: (p) => (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}>
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -112,6 +118,7 @@ const LINKS_ADMIN = [
     { href: '/departamentos', label: 'Departamentos', icone: 'departamentos' },
     { href: '/usuarios', label: 'Usuários', icone: 'usuarios' },
     { href: '/logs', label: 'Monitoramento', icone: 'logs' },
+    { href: '/telemetria', label: 'Telemetria mobile', icone: 'telemetria' },
 ];
 
 function iniciais(nome) {

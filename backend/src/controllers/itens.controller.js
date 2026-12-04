@@ -112,6 +112,7 @@ const exportarXlsx = asyncHandler(async (req, res) => {
 
     planilha.columns = [
         { header: 'Descrição', key: 'descricao', width: 40 },
+        { header: 'Quantidade', key: 'quantidade', width: 12 },
         { header: 'Categoria', key: 'categoria', width: 20 },
         { header: 'Departamento', key: 'departamento', width: 24 },
         { header: 'Terminal', key: 'terminal', width: 18 },
@@ -124,6 +125,7 @@ const exportarXlsx = asyncHandler(async (req, res) => {
     itens.forEach((item) => {
         planilha.addRow({
             descricao: item.descricao,
+            quantidade: item.quantidade,
             categoria: item.categoria ?? '',
             departamento: item.departamento?.nome ?? '',
             terminal: ROTULOS_TERMINAL[item.terminal] ?? '',
@@ -192,6 +194,7 @@ const sync = asyncHandler(async (req, res) => {
             observacoes: true,
             localizacaoFisica: true,
             situacaoAtual: true,
+            quantidade: true,
             departamentoId: true,
             departamento: { select: { id: true, nome: true } },
         },
@@ -207,6 +210,7 @@ const sync = asyncHandler(async (req, res) => {
             observacoes: item.observacoes,
             localizacaoFisica: item.localizacaoFisica,
             situacaoAtual: item.situacaoAtual,
+            quantidade: item.quantidade,
             departamentoId: item.departamentoId,
             departamento: item.departamento?.nome ?? null,
         }))
@@ -259,7 +263,7 @@ const listarHistorico = asyncHandler(async (req, res) => {
 // não tem acesso global só pode cadastrar dentro do(s) seu(s)
 // departamento(s)).
 const criar = asyncHandler(async (req, res) => {
-    const { descricao, categoria, observacoes, departamentoId, terminal, localizacaoFisica, situacaoInicial } = req.body;
+    const { descricao, categoria, observacoes, departamentoId, terminal, localizacaoFisica, situacaoInicial, quantidade } = req.body;
 
     if (!descricao) {
         return res.status(400).json({ erro: 'Descrição é obrigatória' });
@@ -272,6 +276,13 @@ const criar = asyncHandler(async (req, res) => {
     }
     if (terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
         return res.status(400).json({ erro: 'Terminal inválido' });
+    }
+    // Quantidade agregada (achado do usuário 04/12/2026: N unidades
+    // idênticas exigiam N cadastros separados — ver Item.quantidade
+    // no schema). Default 1 se não informado; sempre inteiro >= 1.
+    const quantidadeValida = quantidade === undefined || quantidade === null || quantidade === '' ? 1 : Number.parseInt(quantidade, 10);
+    if (!Number.isInteger(quantidadeValida) || quantidadeValida < 1) {
+        return res.status(400).json({ erro: 'Quantidade precisa ser um número inteiro de pelo menos 1' });
     }
 
     const departamentoIdValido = parseId(departamentoId, 'departamentoId');
@@ -293,6 +304,7 @@ const criar = asyncHandler(async (req, res) => {
             terminal: terminal || null,
             localizacaoFisica: localizacaoFisica?.trim() || null,
             situacaoAtual: situacaoInicial ?? 'bom',
+            quantidade: quantidadeValida,
             criadoPor: parseId(req.usuario.id, 'usuarioId'),
         },
         include: { departamento: true },
@@ -338,11 +350,18 @@ const criar = asyncHandler(async (req, res) => {
 // passa pela fila de eventos offline (ver decisão de arquitetura:
 // sem mecanismo de resolução de conflito para esse tipo de edição).
 const atualizar = asyncHandler(async (req, res) => {
-    const { descricao, categoria, observacoes, terminal, localizacaoFisica } = req.body;
+    const { descricao, categoria, observacoes, terminal, localizacaoFisica, quantidade } = req.body;
     const itemId = parseId(req.params.id);
 
     if (terminal !== undefined && terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
         return res.status(400).json({ erro: 'Terminal inválido' });
+    }
+    let quantidadeValida;
+    if (quantidade !== undefined) {
+        quantidadeValida = Number.parseInt(quantidade, 10);
+        if (!Number.isInteger(quantidadeValida) || quantidadeValida < 1) {
+            return res.status(400).json({ erro: 'Quantidade precisa ser um número inteiro de pelo menos 1' });
+        }
     }
 
     const atual = await prisma.item.findUnique({ where: { id: itemId } });
@@ -361,6 +380,7 @@ const atualizar = asyncHandler(async (req, res) => {
             ...(observacoes !== undefined ? { observacoes } : {}),
             ...(terminal !== undefined ? { terminal: terminal || null } : {}),
             ...(localizacaoFisica !== undefined ? { localizacaoFisica: localizacaoFisica?.trim() || null } : {}),
+            ...(quantidade !== undefined ? { quantidade: quantidadeValida } : {}),
             // Fase 1 da reformulação do app mobile — ver comentário no
             // schema (Item.versao): toda alteração cadastral ou de
             // movimentação incrementa a versão, que é o "baseVersion"

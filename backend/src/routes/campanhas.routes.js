@@ -14,6 +14,7 @@ router.use(autenticar);
 
 router.get('/', campanhas.listar);
 router.get('/:id', campanhas.buscarPorId);
+router.get('/:id/exportar/xlsx', campanhas.exportarXlsx);
 router.post('/', autorizar('admin', 'gerencia', 'supervisor'), campanhas.criar);
 router.post('/:id/fechar', autorizar('admin', 'gerencia', 'supervisor'), campanhas.fechar);
 router.post('/:id/itens/:itemId/reabrir', autorizar('admin', 'gerencia', 'supervisor'), campanhas.reabrirItem);

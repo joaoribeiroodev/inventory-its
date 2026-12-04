@@ -3,11 +3,25 @@
 // equipe, exigência de foto, itens atribuídos). O mobile só lê
 // (ver mobile.controller.js#campanhaAtual) — toda escrita de campanha
 // é exclusiva do painel web.
+const ExcelJS = require('exceljs');
 const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 const { temVisaoGlobal, podeOperarDepartamento, filtroDepartamento } = require('../utils/escopoAcesso');
+
+const ROTULOS_RESULTADO = {
+    encontrado: 'Encontrado',
+    divergente: 'Divergente',
+    ausente: 'Ausente',
+    nao_acessivel: 'Não acessível',
+};
+const ROTULOS_STATUS_ITEM = {
+    pendente: 'Pendente',
+    conferido: 'Conferido',
+    divergente: 'Divergente',
+    ausente: 'Ausente',
+};
 
 function progressoDaCampanha(itens) {
     const porStatus = { pendente: 0, conferido: 0, divergente: 0, ausente: 0 };
@@ -56,8 +70,8 @@ const buscarPorId = asyncHandler(async (req, res) => {
             equipe: { select: { usuario: { select: { id: true, nome: true } } } },
             itens: {
                 include: {
-                    item: { select: { id: true, descricao: true, localizacaoFisica: true } },
-                    conferencia: { select: { id: true, resultado: true, observacao: true, timestampEvento: true } },
+                    item: { select: { id: true, descricao: true, localizacaoFisica: true, quantidade: true } },
+                    conferencia: { select: { id: true, resultado: true, observacao: true, timestampEvento: true, quantidadeObservada: true } },
                 },
             },
         },
@@ -83,6 +97,7 @@ const buscarPorId = asyncHandler(async (req, res) => {
             itemId: ci.item.id.toString(),
             descricao: ci.item.descricao,
             localizacaoFisica: ci.item.localizacaoFisica,
+            quantidade: ci.item.quantidade,
             status: ci.status,
             conferencia: ci.conferencia
                 ? {
@@ -90,6 +105,7 @@ const buscarPorId = asyncHandler(async (req, res) => {
                       resultado: ci.conferencia.resultado,
                       observacao: ci.conferencia.observacao,
                       timestampEvento: ci.conferencia.timestampEvento,
+                      quantidadeObservada: ci.conferencia.quantidadeObservada,
                   }
                 : null,
         })),
@@ -244,4 +260,77 @@ const reabrirItem = asyncHandler(async (req, res) => {
     res.json({ status: 'pendente' });
 });
 
-module.exports = { listar, buscarPorId, criar, fechar, reabrirItem };
+
+// GET /campanhas/:id/exportar/xlsx — relatório da campanha (doc §10:
+// "o fechamento gera relatório"; serve tanto aberta quanto fechada,
+// pra acompanhar o andamento sem esperar o fechamento).
+const exportarXlsx = asyncHandler(async (req, res) => {
+    const id = parseId(req.params.id);
+    const campanha = await prisma.campanha.findUnique({
+        where: { id },
+        include: {
+            departamento: { select: { nome: true } },
+            itens: {
+                include: {
+                    item: { select: { descricao: true, categoria: true, localizacaoFisica: true, quantidade: true } },
+                    conferencia: {
+                        select: { resultado: true, quantidadeObservada: true, observacao: true, timestampEvento: true, usuario: { select: { nome: true } } },
+                    },
+                },
+                orderBy: { item: { descricao: 'asc' } },
+            },
+        },
+    });
+    if (!campanha) return res.status(404).json({ erro: 'Campanha não encontrada' });
+    if (!podeOperarDepartamento(req.usuario, campanha.departamentoId)) {
+        return res.status(403).json({ erro: 'Sem acesso a esta campanha' });
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'inventory-its';
+    workbook.created = new Date();
+
+    const planilha = workbook.addWorksheet('Campanha', { views: [{ state: 'frozen', ySplit: 1 }] });
+    planilha.columns = [
+        { header: 'Item', key: 'descricao', width: 36 },
+        { header: 'Categoria', key: 'categoria', width: 18 },
+        { header: 'Localização', key: 'localizacao', width: 24 },
+        { header: 'Quantidade cadastrada', key: 'quantidade', width: 16 },
+        { header: 'Status na campanha', key: 'status', width: 18 },
+        { header: 'Resultado da conferência', key: 'resultado', width: 20 },
+        { header: 'Quantidade observada', key: 'quantidadeObservada', width: 16 },
+        { header: 'Conferido por', key: 'conferente', width: 24 },
+        { header: 'Quando', key: 'quando', width: 20 },
+        { header: 'Observação', key: 'observacao', width: 30 },
+    ];
+
+    campanha.itens.forEach((ci) => {
+        planilha.addRow({
+            descricao: ci.item.descricao,
+            categoria: ci.item.categoria ?? '',
+            localizacao: ci.item.localizacaoFisica ?? '',
+            quantidade: ci.item.quantidade,
+            status: ROTULOS_STATUS_ITEM[ci.status] ?? ci.status,
+            resultado: ci.conferencia ? (ROTULOS_RESULTADO[ci.conferencia.resultado] ?? ci.conferencia.resultado) : '',
+            quantidadeObservada: ci.conferencia?.quantidadeObservada ?? '',
+            conferente: ci.conferencia?.usuario?.nome ?? '',
+            quando: ci.conferencia?.timestampEvento ?? '',
+            observacao: ci.conferencia?.observacao ?? '',
+        });
+    });
+
+    const linhaCabecalho = planilha.getRow(1);
+    linhaCabecalho.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    linhaCabecalho.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2563EB' } };
+    linhaCabecalho.height = 20;
+    planilha.getColumn('quando').numFmt = 'dd/mm/yyyy hh:mm';
+    planilha.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: planilha.columns.length } };
+
+    const nomeArquivo = `campanha-${campanha.titulo.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase()}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${nomeArquivo}"`);
+    await workbook.xlsx.write(res);
+    res.end();
+});
+
+module.exports = { listar, buscarPorId, criar, fechar, reabrirItem, exportarXlsx };

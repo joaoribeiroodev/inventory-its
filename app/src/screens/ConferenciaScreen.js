@@ -59,7 +59,7 @@ async function salvarFotoNaPasta(uriComprimida) {
 }
 
 export default function ConferenciaScreen({ route, navigation }) {
-    const { itemId, descricaoItem, campanhaId } = route.params;
+    const { itemId, descricaoItem, campanhaId, quantidadeItem } = route.params;
     const toast = useToast();
     const { isOnline } = useConnectivity();
 
@@ -68,6 +68,7 @@ export default function ConferenciaScreen({ route, navigation }) {
     const [situacaoObservada, setSituacaoObservada] = useState(null);
     const [localizacaoObservada, setLocalizacaoObservada] = useState('');
     const [observacao, setObservacao] = useState('');
+    const [quantidadeObservada, setQuantidadeObservada] = useState(quantidadeItem > 1 ? String(quantidadeItem) : '');
     const [capturando, setCapturando] = useState(false);
     const [salvando, setSalvando] = useState(false);
 
@@ -120,6 +121,11 @@ export default function ConferenciaScreen({ route, navigation }) {
                     situacaoObservada: situacaoObservada || undefined,
                     localizacaoObservada: localizacaoObservada.trim() || undefined,
                     observacao: observacao.trim() || undefined,
+                    // Só pra itens com quantidade > 1 (ver
+                    // Item.quantidade/Conferencia.quantidadeObservada no
+                    // schema do backend) — informativo, não decide
+                    // sozinho o "resultado" escolhido acima.
+                    quantidadeObservada: quantidadeObservada.trim() !== '' ? Number.parseInt(quantidadeObservada, 10) : undefined,
                     // Fase 3 (doc §10): quando a conferência vem da fila
                     // de uma campanha (ver CampanhaScreen.js), vincula a
                     // conferência a ela — o servidor atualiza o
@@ -195,6 +201,15 @@ export default function ConferenciaScreen({ route, navigation }) {
                     </Picker>
                 </View>
 
+                {quantidadeItem > 1 && (
+                    <Campo
+                        label={`Quantidade observada (opcional — cadastrado: ${quantidadeItem})`}
+                        placeholder={String(quantidadeItem)}
+                        value={quantidadeObservada}
+                        onChangeText={setQuantidadeObservada}
+                        keyboardType="numeric"
+                    />
+                )}
                 <Campo
                     label="Localização observada (opcional)"
                     placeholder="Onde o item foi encontrado"

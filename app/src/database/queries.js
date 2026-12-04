@@ -158,8 +158,8 @@ export async function upsertItens(itens) {
             const primeiraFotoCadastro = (item.fotos ?? []).find((f) => f.tipo === 'cadastro');
             await db.runAsync(
                 `INSERT INTO itens
-                    (id, descricao, categoria, observacoes, departamento_id, departamento_nome, terminal, localizacao_fisica, situacao_atual, versao, foto_cadastro_url, atualizado_em)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, descricao, categoria, observacoes, departamento_id, departamento_nome, terminal, localizacao_fisica, situacao_atual, versao, foto_cadastro_url, quantidade, atualizado_em)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     descricao = excluded.descricao,
                     categoria = excluded.categoria,
@@ -171,6 +171,7 @@ export async function upsertItens(itens) {
                     situacao_atual = excluded.situacao_atual,
                     versao = excluded.versao,
                     foto_cadastro_url = excluded.foto_cadastro_url,
+                    quantidade = excluded.quantidade,
                     atualizado_em = excluded.atualizado_em`,
                 [
                     String(item.id),
@@ -184,6 +185,7 @@ export async function upsertItens(itens) {
                     item.situacaoAtual,
                     item.versao ?? 1,
                     primeiraFotoCadastro?.url ?? null,
+                    item.quantidade ?? 1,
                     item.atualizadoEm ?? null,
                 ]
             );

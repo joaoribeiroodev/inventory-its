@@ -43,6 +43,7 @@ function DetalheDoItem() {
     const [categoria, setCategoria] = useState('');
     const [observacoes, setObservacoes] = useState('');
     const [terminal, setTerminal] = useState('');
+    const [quantidade, setQuantidade] = useState('1');
     const [excluindo, setExcluindo] = useState(false);
     const [enviandoFoto, setEnviandoFoto] = useState(false);
     // Camada extra de proteção pra foto de evidência: ampliar é só
@@ -76,6 +77,7 @@ function DetalheDoItem() {
         setCategoria(itemAtual.categoria ?? '');
         setObservacoes(itemAtual.observacoes ?? '');
         setTerminal(itemAtual.terminal ?? '');
+        setQuantidade(String(itemAtual.quantidade ?? 1));
         setDepartamentoSelecionado(itemAtual.departamentoId ? String(itemAtual.departamentoId) : '');
         setLocalizacaoSelecionada(itemAtual.localizacaoFisica ?? '');
         setSituacaoSelecionada(itemAtual.situacaoAtual ?? 'bom');
@@ -98,6 +100,7 @@ function DetalheDoItem() {
                 categoria: categoria || null,
                 observacoes: observacoes.trim() || null,
                 terminal: terminal || null,
+                quantidade: Number.parseInt(quantidade, 10) || 1,
             });
             setEditando(false);
             await carregar();
@@ -225,6 +228,22 @@ function DetalheDoItem() {
                                     ))}
                                 </select>
                             </div>
+                            <div className="form-group">
+                                <label className="form-label">Quantidade</label>
+                                <input
+                                    className="form-control"
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    value={quantidade}
+                                    onChange={(e) => setQuantidade(e.target.value)}
+                                    style={{ maxWidth: 120 }}
+                                />
+                                <p className="form-hint">
+                                    Unidades idênticas representadas por este registro. Movimentação e
+                                    exclusão agem sobre todas de uma vez.
+                                </p>
+                            </div>
                             <div style={{ display: 'flex', gap: 8 }}>
                                 <button className="btn btn-primary" onClick={salvarEdicao}>Salvar</button>
                                 <button className="btn btn-secondary" onClick={() => setEditando(false)}>Cancelar</button>
@@ -232,7 +251,14 @@ function DetalheDoItem() {
                         </div>
                     ) : (
                         <>
-                            <h1 style={{ marginTop: 4, marginBottom: 4 }}>{item.descricao}</h1>
+                            <h1 style={{ marginTop: 4, marginBottom: 4 }}>
+                                {item.descricao}
+                                {item.quantidade > 1 && (
+                                    <span className="badge" style={{ marginLeft: 8, verticalAlign: 'middle' }}>
+                                        x{item.quantidade}
+                                    </span>
+                                )}
+                            </h1>
                             {item.categoria && <p className="subtitle">{item.categoria}</p>}
                             {item.observacoes && (
                                 <p className="form-hint" style={{ marginTop: 4, maxWidth: 560, whiteSpace: 'pre-wrap' }}>

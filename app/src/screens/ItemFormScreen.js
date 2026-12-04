@@ -43,6 +43,7 @@ export default function ItemFormScreen({ navigation }) {
     const [departamentoId, setDepartamentoId] = useState(null);
     const [terminal, setTerminal] = useState(null);
     const [situacaoInicial, setSituacaoInicial] = useState('bom');
+    const [quantidade, setQuantidade] = useState('1');
     const [salvando, setSalvando] = useState(false);
 
     useEffect(() => {
@@ -78,6 +79,7 @@ export default function ItemFormScreen({ navigation }) {
                 terminal,
                 localizacaoFisica: localizacaoFisica.trim() || null,
                 situacaoInicial,
+                quantidade: Number.parseInt(quantidade, 10) || 1,
             });
             toast.sucesso('Item cadastrado com sucesso.');
             navigation.goBack();
@@ -127,6 +129,18 @@ export default function ItemFormScreen({ navigation }) {
                         ))}
                     </Picker>
                 </View>
+
+                <Campo
+                    label="Quantidade"
+                    placeholder="1"
+                    value={quantidade}
+                    onChangeText={setQuantidade}
+                    keyboardType="numeric"
+                />
+                <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: -spacing.xs, marginBottom: spacing.sm }}>
+                    Várias unidades idênticas (ex: 20 cadeiras iguais)? Cadastre um único item com essa
+                    quantidade em vez de repetir o cadastro.
+                </Text>
 
                 <Text style={styles.label}>Situação</Text>
                 <View style={styles.pickerBorda}>

@@ -273,13 +273,25 @@ const RESULTADOS_CONFERENCIA_VALIDOS = ['encontrado', 'divergente', 'ausente', '
 // servidor (ver syncService.js no app).
 async function aplicarConferencia({ usuario, dispositivo, operacao }) {
     const { operationId, itemId, payload = {} } = operacao;
-    const { resultado, situacaoObservada, localizacaoObservada, observacao, fotoIds, campanhaId } = payload;
+    const { resultado, situacaoObservada, localizacaoObservada, observacao, fotoIds, campanhaId, quantidadeObservada } = payload;
 
     if (!RESULTADOS_CONFERENCIA_VALIDOS.includes(resultado)) {
         return { operationId, status: 'rejected', motivo: 'resultado de conferência inválido' };
     }
     if (situacaoObservada && !SITUACOES_VALIDAS.includes(situacaoObservada)) {
         return { operationId, status: 'rejected', motivo: 'situação observada inválida' };
+    }
+    // Quantidade observada (achado do usuário 04/12/2026 — ver
+    // Item.quantidade/Conferencia.quantidadeObservada no schema):
+    // opcional, só pra itens com quantidade > 1; quando informada,
+    // precisa ser um inteiro >= 0 (zero é válido — "nenhuma unidade
+    // encontrada", diferente de simplesmente não informar o campo).
+    let quantidadeObservadaValida = null;
+    if (quantidadeObservada !== undefined && quantidadeObservada !== null) {
+        quantidadeObservadaValida = Number.parseInt(quantidadeObservada, 10);
+        if (!Number.isInteger(quantidadeObservadaValida) || quantidadeObservadaValida < 0) {
+            return { operationId, status: 'rejected', motivo: 'quantidadeObservada inválida' };
+        }
     }
     if (!Array.isArray(fotoIds) || fotoIds.length === 0) {
         // Ver §4.4: "foto obrigatória do item presente" / critério de
@@ -374,6 +386,7 @@ async function aplicarConferencia({ usuario, dispositivo, operacao }) {
                 situacaoObservada: situacaoObservada ?? null,
                 localizacaoObservada: localizacaoObservada?.trim() || null,
                 observacao: observacao ?? null,
+                quantidadeObservada: quantidadeObservadaValida,
                 timestampEvento: new Date(),
             },
         });
@@ -416,6 +429,7 @@ async function aplicarConferencia({ usuario, dispositivo, operacao }) {
 // idempotência garantida pela tabela operacoes_mobile (operation_id é
 // chave primária — reenviar a mesma operação nunca aplica de novo).
 const operations = asyncHandler(async (req, res) => {
+    const inicioMs = Date.now(); // ver telemetria no fim da função (§8)
     const { dispositivoIdentificador, operacoes } = req.body;
 
     if (!dispositivoIdentificador || !Array.isArray(operacoes)) {
@@ -514,6 +528,26 @@ const operations = asyncHandler(async (req, res) => {
 
     const rejeitadas = resultados.filter((r) => r.status === 'rejected').length;
     const aplicadas = resultados.filter((r) => r.status === 'applied').length;
+    const conflitos = resultados.filter((r) => r.status === 'conflict').length;
+
+    // Telemetria (Fase 3, doc §8: "telemetria sem dados sensíveis") —
+    // só contadores e metadados técnicos, nunca o conteúdo das
+    // operações em si (isso já vai pro log de eventos acima, que tem
+    // retenção/acesso diferentes). Best-effort: uma falha aqui não
+    // pode derrubar a resposta da sincronização.
+    prisma.telemetriaMobile
+        .create({
+            data: {
+                dispositivoId: dispositivo.id,
+                appVersion: req.headers['x-app-version']?.slice(0, 20) ?? null,
+                totalOperacoes: operacoes.length,
+                aplicadas,
+                conflitos,
+                rejeitadas,
+                duracaoMs: Date.now() - inicioMs,
+            },
+        })
+        .catch((err) => console.error('[telemetria] falha ao registrar', err));
 
     registrarEvento({
         nivel: rejeitadas > 0 ? 'aviso' : 'sucesso',
@@ -550,7 +584,7 @@ const campanhaAtual = asyncHandler(async (req, res) => {
         include: {
             departamento: { select: { id: true, nome: true } },
             itens: {
-                include: { item: { select: { id: true, descricao: true, localizacaoFisica: true } } },
+                include: { item: { select: { id: true, descricao: true, localizacaoFisica: true, quantidade: true } } },
             },
         },
     });
@@ -577,6 +611,7 @@ const campanhaAtual = asyncHandler(async (req, res) => {
                     itemId: ci.item.id.toString(),
                     descricao: ci.item.descricao,
                     localizacaoFisica: ci.item.localizacaoFisica,
+                    quantidade: ci.item.quantidade,
                 })),
         };
     });

@@ -109,6 +109,7 @@ export default function CampanhaScreen({ navigation }) {
                             itemId: item.itemId,
                             descricaoItem: item.descricao,
                             campanhaId: item.campanhaId,
+                            quantidadeItem: item.quantidade,
                         })
                     }
                 >

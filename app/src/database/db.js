@@ -68,6 +68,7 @@ export async function getDb() {
             situacao_atual TEXT NOT NULL,
             versao INTEGER NOT NULL DEFAULT 1,
             foto_cadastro_url TEXT,
+            quantidade INTEGER NOT NULL DEFAULT 1,
             atualizado_em TEXT
         );
 
@@ -123,6 +124,17 @@ export async function getDb() {
             ultima_sincronizacao_em TEXT
         );
     `);
+
+    // Migração aditiva (04/12/2026 — achado do usuário: "itens sem
+    // quantidade"; ver Item.quantidade no schema do backend).
+    // CREATE TABLE IF NOT EXISTS acima não adiciona coluna numa
+    // tabela "itens" que já existia de uma instalação anterior do
+    // app — SQLite não tem "ADD COLUMN IF NOT EXISTS", então checamos
+    // via PRAGMA table_info antes de tentar.
+    const colunasItens = await dbInstance.getAllAsync('PRAGMA table_info(itens)');
+    if (!colunasItens.some((c) => c.name === 'quantidade')) {
+        await dbInstance.execAsync('ALTER TABLE itens ADD COLUMN quantidade INTEGER NOT NULL DEFAULT 1;');
+    }
 
     if (existiaSchemaAntigo) {
         // Preserva a fila antiga de movimentação (se houver) convertendo

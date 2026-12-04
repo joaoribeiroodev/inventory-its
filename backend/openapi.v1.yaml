@@ -427,6 +427,15 @@ components:
           enum: [sao_joaquim, bom_despacho, ferry_boat]
         localizacaoFisica: { type: string, nullable: true }
         situacaoAtual: { type: string, enum: [bom, ruim] }
+        quantidade:
+          type: integer
+          default: 1
+          description: >
+            Quantidade de unidades idênticas que este registro
+            representa (ex: 20 cadeiras iguais = 1 registro,
+            quantidade 20). Default 1. Movimentação e exclusão agem
+            sobre o registro inteiro — não há divisão de quantidade
+            entre departamentos nesta versão.
         versao:
           type: integer
           description: baseVersion — ver docs/construcao_app_mobile.md §5.2/§6.4
@@ -447,6 +456,7 @@ components:
         terminal: { type: string, enum: [sao_joaquim, bom_despacho, ferry_boat] }
         localizacaoFisica: { type: string }
         situacaoInicial: { type: string, enum: [bom, ruim] }
+        quantidade: { type: integer, default: 1, minimum: 1 }
 
     EdicaoItem:
       type: object
@@ -456,6 +466,7 @@ components:
         observacoes: { type: string }
         terminal: { type: string, enum: [sao_joaquim, bom_despacho, ferry_boat] }
         localizacaoFisica: { type: string }
+        quantidade: { type: integer, minimum: 1 }
 
     PayloadMovimentacao:
       type: object
@@ -521,6 +532,13 @@ components:
             precisa estar na equipe dela, e ela precisa estar aberta.
             Sem esse campo, a conferência é avulsa (fora de campanha),
             igual à Fase 2.
+        quantidadeObservada:
+          type: integer
+          minimum: 0
+          description: >
+            Opcional — quantas unidades o operador realmente contou no
+            local, pra itens com quantidade > 1 (ver Item.quantidade).
+            Só informativo, não decide sozinho o "resultado".
 
     ResultadoOperacao:
       type: object

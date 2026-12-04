@@ -165,6 +165,7 @@ model Dispositivo {
   revogadoPorUsuario Usuario?          @relation("DispositivoRevogadoPor", fields: [revogadoPor], references: [id])
   eventos         EventoMovimentacao[]
   conferencias    Conferencia[]
+  telemetria      TelemetriaMobile[]
 
   @@map("dispositivos")
 }
@@ -198,6 +199,19 @@ model Item {
   localizacaoFisica String? @map("localizacao_fisica") @db.VarChar(255)
 
   situacaoAtual Situacao @default(bom) @map("situacao_atual")
+
+  // Quantidade agregada (ver docs/construcao_app_mobile.md — achado do
+  // usuário 04/12/2026: antes, N unidades idênticas exigiam N registros
+  // separados). Um registro de item pode representar mais de uma
+  // unidade física idêntica (ex: "Cadeira de escritório" = 20).
+  // Default 1 preserva o comportamento anterior pra todo item já
+  // cadastrado (1 registro = 1 unidade). Movimentação e exclusão agem
+  // sobre o registro inteiro (todas as unidades juntas) — não há
+  // divisão de quantidade entre departamentos nesta versão. A
+  // divergência de quantidade (ex: cadastrado 20, confirmado 18) é
+  // registrada na conferência (ver Conferencia.quantidadeObservada),
+  // não aqui.
+  quantidade Int @default(1)
 
   // Fase 1 da reformulação do app mobile (ver
   // docs/construcao_app_mobile.md, §5.2/§6.4): número incrementado a
@@ -326,6 +340,13 @@ model Conferencia {
   situacaoObservada     String? @map("situacao_observada") @db.VarChar(30)
   localizacaoObservada  String? @map("localizacao_observada") @db.VarChar(255)
   observacao            String? @db.VarChar(255)
+  // Quantas unidades o operador realmente viu/contou no local, pra
+  // itens com quantidade > 1 (ver Item.quantidade) — opcional, só
+  // informativo (não decide sozinho o "resultado": o operador ainda
+  // escolhe encontrado/divergente/ausente/não_acessivel com
+  // discernimento próprio, isso só registra o número pra auditoria e
+  // relatório).
+  quantidadeObservada Int? @map("quantidade_observada")
 
   // Mesmo operationId do mobile (ver OperacaoMobile) — garante que a
   // conferência em si também não duplica num reenvio, mesma lógica do
@@ -459,6 +480,30 @@ model CampanhaItem {
   @@unique([campanhaId, itemId])
   @@map("campanha_itens")
   @@index([campanhaId, status])
+}
+
+// Fase 3 (doc §8: "telemetria sem dados sensíveis"). Um registro por
+// chamada de POST /mobile/operations — só contadores agregados e
+// metadados técnicos, nunca descrição de item, nome de usuário,
+// observação ou qualquer texto livre. Serve pra acompanhar saúde da
+// sincronização no campo (taxa de sucesso, duração, dispersão de
+// versões de app) sem guardar nada que identifique o quê foi
+// sincronizado.
+model TelemetriaMobile {
+  id                 BigInt   @id @default(autoincrement())
+  dispositivoId      BigInt?  @map("dispositivo_id")
+  appVersion         String?  @map("app_version") @db.VarChar(20)
+  totalOperacoes     Int      @map("total_operacoes")
+  aplicadas          Int
+  conflitos          Int
+  rejeitadas         Int
+  duracaoMs          Int      @map("duracao_ms")
+  criadoEm           DateTime @default(now()) @map("criado_em")
+
+  dispositivo Dispositivo? @relation(fields: [dispositivoId], references: [id], onDelete: SetNull)
+
+  @@map("telemetria_mobile")
+  @@index([criadoEm])
 }
 
 model OperacaoMobile {

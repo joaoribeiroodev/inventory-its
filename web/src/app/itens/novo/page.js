@@ -39,6 +39,7 @@ function FormularioNovoItem() {
     const [departamentos, setDepartamentos] = useState([]);
     const [departamentoId, setDepartamentoId] = useState('');
     const [situacaoInicial, setSituacaoInicial] = useState('bom');
+    const [quantidade, setQuantidade] = useState('1');
     const [foto, setFoto] = useState(null);
     const [previewFoto, setPreviewFoto] = useState(null);
     const [erro, setErro] = useState(null);
@@ -98,6 +99,7 @@ function FormularioNovoItem() {
                 terminal: terminal || null,
                 localizacaoFisica: localizacaoFisica.trim() || null,
                 situacaoInicial,
+                quantidade: Number.parseInt(quantidade, 10) || 1,
             });
 
             if (foto) {
@@ -188,6 +190,24 @@ function FormularioNovoItem() {
                             onChange={(e) => setObservacoes(e.target.value)}
                             placeholder="Qualquer nota adicional sobre o item"
                         />
+                    </div>
+
+                    <div className="form-group">
+                        <label className="form-label">Quantidade</label>
+                        <input
+                            className="form-control"
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={quantidade}
+                            onChange={(e) => setQuantidade(e.target.value)}
+                            style={{ maxWidth: 120 }}
+                        />
+                        <p className="form-hint">
+                            Quando você tem várias unidades idênticas (ex: 20 cadeiras iguais), cadastre
+                            um único item com essa quantidade em vez de repetir o cadastro. Movimentação
+                            e exclusão passam a agir sobre todas as unidades de uma vez.
+                        </p>
                     </div>
 
                     <div className="form-group">

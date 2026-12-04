@@ -51,6 +51,14 @@ function DetalheCampanha() {
 
     const podeGerir = PAPEIS_GESTAO.includes(usuario?.papel);
 
+    async function handleExportar() {
+        try {
+            await api.baixarXlsxCampanha(id);
+        } catch (err) {
+            toast.erro(err.message);
+        }
+    }
+
     async function handleFechar() {
         const confirmou = window.confirm(
             'Fechar esta campanha? O resultado atual é congelado — itens ainda pendentes ficam registrados como não conferidos, e nenhuma nova conferência poderá ser vinculada a ela depois disso.'
@@ -94,13 +102,16 @@ function DetalheCampanha() {
                     <h1>{campanha.titulo}</h1>
                     <p className="subtitle">{campanha.departamento.nome} — equipe: {campanha.equipe.map((e) => e.nome).join(', ')}</p>
                 </div>
-                {podeGerir && campanha.status === 'aberta' && (
-                    <div className="page-header-actions">
+                <div className="page-header-actions">
+                    <button className="btn btn-secondary" onClick={handleExportar}>
+                        Exportar relatório (xlsx)
+                    </button>
+                    {podeGerir && campanha.status === 'aberta' && (
                         <button className="btn btn-danger" onClick={handleFechar} disabled={processando === 'fechar'}>
                             {processando === 'fechar' ? 'Fechando...' : 'Fechar campanha'}
                         </button>
-                    </div>
-                )}
+                    )}
+                </div>
             </div>
 
             <div style={{ marginBottom: 20 }}>

@@ -171,6 +171,28 @@ export const api = {
         window.URL.revokeObjectURL(url);
     },
 
+    // Exportação do relatório de uma campanha de inventário em xlsx
+    // (ver campanhas.controller.js#exportarXlsx) — mesma mecânica de
+    // baixarXlsxItens acima.
+    baixarXlsxCampanha: async (campanhaId, sufixoArquivo = '') => {
+        const token = getToken();
+        const resposta = await fetch(`${BASE_URL}/api/campanhas/${campanhaId}/exportar/xlsx`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!resposta.ok) throw new Error('Falha ao exportar o relatório da campanha');
+
+        const blob = await resposta.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        const data = new Date().toISOString().slice(0, 10);
+        link.download = `campanha${sufixoArquivo ? `-${sufixoArquivo}` : ''}-${data}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+    },
+
     // fotos (cadastro/confirmação — ver fotos.controller.js)
     enviarFoto: (itemId, arquivo, tipo) => {
         const formData = new FormData();
@@ -194,6 +216,9 @@ export const api = {
     // usuarios.controller.js#listarEquipe), usada pra montar a equipe
     // de uma campanha de inventário.
     listarEquipe: () => requisitar('/usuarios/equipe'),
+
+    // Telemetria agregada do app mobile (Fase 3, doc §8) — admin only.
+    listarTelemetria: () => requisitar('/telemetria'),
     criarUsuario: (dados) => requisitar('/usuarios', { method: 'POST', body: JSON.stringify(dados) }),
     atualizarUsuario: (id, dados) =>
         requisitar(`/usuarios/${id}`, { method: 'PUT', body: JSON.stringify(dados) }),

@@ -22,6 +22,25 @@ import { getServerUrl, getToken, getOrCreateDeviceId } from '../database/queries
 // nunca ficar desatualizada em relação ao build real.
 const VERSAO_APP = Constants.expoConfig?.version ?? '0.0.0';
 
+// Pub-sub simples pra avisar o resto do app (ver
+// AtualizacaoContext.js) assim que qualquer chamada detectar que o
+// servidor rejeitou por versão mínima (HTTP 426) — ver
+// mobileContrato.js#verificarVersaoMinima no backend. Em vez de cada
+// tela tratar isso individualmente com um toast genérico (doc §8:
+// "bloquear versões incompatíveis" merece uma tela de bloqueio real,
+// não um aviso que o operador pode ignorar), qualquer chamada em
+// qualquer tela dispara esse evento global uma única vez.
+const ouvintesVersaoDesatualizada = new Set();
+
+export function onVersaoDesatualizada(listener) {
+    ouvintesVersaoDesatualizada.add(listener);
+    return () => ouvintesVersaoDesatualizada.delete(listener);
+}
+
+function notificarVersaoDesatualizada(versaoMinimaApp) {
+    for (const listener of ouvintesVersaoDesatualizada) listener({ versaoAtual: VERSAO_APP, versaoMinimaApp });
+}
+
 // Reporta uma falha ao log central do sistema (ver tela de
 // Monitoramento no painel web, admin). Fire-and-forget e silencioso:
 // o app passa a maior parte do tempo com conectividade instável em
@@ -94,7 +113,10 @@ async function requisitar(caminho, opcoes = {}) {
         // revogado — ambos pedem uma ação clara (atualizar/logar de
         // novo), não um "tente de novo" genérico. A tela que chama
         // decide o que fazer com isso; aqui só sinalizamos o motivo.
-        if (resposta.status === 426) erro.versaoDesatualizada = true;
+        if (resposta.status === 426) {
+            erro.versaoDesatualizada = true;
+            notificarVersaoDesatualizada(dados?.versaoMinimaApp);
+        }
         throw erro;
     }
 

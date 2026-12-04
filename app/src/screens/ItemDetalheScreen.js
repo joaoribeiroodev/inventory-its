@@ -247,7 +247,10 @@ export default function ItemDetalheScreen({ route, navigation }) {
                 </Cartao>
             ) : (
                 <>
-                    <Text style={styles.descricao}>{item.descricao}</Text>
+                    <Text style={styles.descricao}>
+                        {item.descricao}
+                        {item.quantidade > 1 ? `  (x${item.quantidade})` : ''}
+                    </Text>
                     {item.categoria && <Text style={styles.categoria}>{item.categoria}</Text>}
                     {item.observacoes && <Text style={styles.observacoes}>{item.observacoes}</Text>}
                     {item.localizacao_fisica && <Text style={styles.observacoes}>{item.localizacao_fisica}</Text>}
@@ -297,7 +300,7 @@ export default function ItemDetalheScreen({ route, navigation }) {
             <Botao
                 titulo="Conferir item"
                 variante="accent"
-                onPress={() => navigation.navigate('Conferencia', { itemId: item.id, descricaoItem: item.descricao })}
+                onPress={() => navigation.navigate('Conferencia', { itemId: item.id, descricaoItem: item.descricao, quantidadeItem: item.quantidade })}
                 style={{ marginBottom: spacing.md }}
             />
 

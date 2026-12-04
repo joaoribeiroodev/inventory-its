@@ -338,6 +338,9 @@ function ListaDeItens() {
                                         <Link href={`/itens/${item.id}`} style={{ color: 'var(--color-primary)', fontWeight: 600, textDecoration: 'none' }}>
                                             {item.descricao}
                                         </Link>
+                                        {item.quantidade > 1 && (
+                                            <span className="badge" style={{ marginLeft: 6 }}>x{item.quantidade}</span>
+                                        )}
                                         {item.categoria && <div className="subtitle" style={{ fontSize: 12 }}>{item.categoria}</div>}
                                     </td>
                                     <td data-label="Departamento">{item.departamento?.nome ?? '—'}</td>

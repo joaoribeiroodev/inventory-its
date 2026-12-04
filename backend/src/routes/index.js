@@ -16,5 +16,6 @@ router.use('/', require('./fotos.routes'));
 router.use('/campanhas', require('./campanhas.routes'));
 router.use('/dispositivos', require('./dispositivos.routes'));
 router.use('/mobile-operacoes', require('./operacoesMobile.routes'));
+router.use('/telemetria', require('./telemetria.routes'));
 
 module.exports = router;
