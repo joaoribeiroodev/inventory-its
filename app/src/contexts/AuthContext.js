@@ -26,7 +26,7 @@ export function AuthProvider({ children }) {
         // offline sem a senha estar salva em claro no aparelho.
         const resposta = await api.login(identificador, senha);
         await salvarSessao(resposta);
-        setUsuario({ nome: resposta.usuario.nome, papel: resposta.usuario.papel });
+        setUsuario({ nome: resposta.usuario.nome, papel: resposta.usuario.papel, departamentos: resposta.usuario.departamentos });
     }
 
     async function logout() {

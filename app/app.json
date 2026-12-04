@@ -20,22 +20,12 @@
     },
     "android": {
       "package": "br.com.internacionaltravessias.inventoryits",
-      "permissions": [
-        "CAMERA",
-        "android.permission.CAMERA"
-      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/logo.png",
         "backgroundColor": "#0B3B60"
       }
     },
     "plugins": [
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "O app precisa da câmera para ler o QR Code das etiquetas."
-        }
-      ],
       "expo-font"
     ]
   }

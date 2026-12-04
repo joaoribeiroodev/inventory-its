@@ -1,16 +1,26 @@
 // Banco local (SQLite) — cache offline-first.
 //
-// Tabelas:
-//   config           chave/valor: endereço do servidor, token, dados do usuário logado
-//   itens            cache ENXUTO dos itens (sem histórico — ver decisão de arquitetura)
-//   setores          cache simples (id + nome)
-//   eventos_pendentes  fila de movimentações feitas offline, aguardando sincronizar
+// Fase 1 da reformulação do app mobile (ver
+// docs/construcao_app_mobile.md, §5 e Ordem de implementação): schema
+// reescrito do zero, alinhado com a reformulação do backend de
+// 02/12/2026 (departamento no lugar de setor) e com o contrato novo
+// de /api/v1/mobile (ver src/services/api.js e src/services/syncService.js).
+// Bipagem de etiqueta/código de patrimônio/scanner saiu por completo
+// — não existe mais nem no servidor, nem aqui.
 //
-// Nada aqui guarda histórico de movimentação: quando o operador
-// quer ver o histórico completo de um item, isso é buscado sob
-// demanda na API (só funciona online) e não é persistido no
-// dispositivo.
-
+// Tabelas:
+//   config            chave/valor: endereço do servidor, dados do usuário logado, id do dispositivo
+//                      (o TOKEN em si não fica aqui — ver AuthContext.js, vai pro expo-secure-store)
+//   departamentos     cache simples (id + nome) — substitui "setores"
+//   itens             cache ENXUTO dos itens, com "versao" (baseVersion — ver §5.2/§6.4)
+//   operacoes         fila de operações offline aguardando sincronizar — substitui "eventos_pendentes";
+//                      múltiplos tipos (não só movimentação) e estado explícito (ver §5.2)
+//   fotos_pendentes   fotos capturadas offline aguardando upload, vinculadas a uma operação
+//   sync_state        cursor do pull incremental (opaco, emitido pelo servidor — ver §6.2)
+//
+// Nada aqui guarda histórico de movimentação: quando o operador quer
+// ver o histórico completo de um item, isso é buscado sob demanda na
+// API (só funciona online) e não é persistido no dispositivo.
 import * as SQLite from 'expo-sqlite';
 
 let dbInstance = null;
@@ -20,6 +30,19 @@ export async function getDb() {
 
     dbInstance = await SQLite.openDatabaseAsync('inventory-its.db');
 
+    // Schema anterior (pré-reformulação) girava em torno de
+    // setor/etiqueta/código de patrimônio, removidos por completo do
+    // servidor em 02/12/2026 — não existe dado de produção relevante
+    // pra preservar daquele formato (mesma decisão já tomada no
+    // schema do Postgres). Repovoar esse cache é automático na
+    // próxima sincronização; a única coisa que não pode se perder é a
+    // fila de operações offline ainda não sincronizadas — por isso
+    // migramos ela à parte, abaixo, em vez de incluir num DROP cego.
+    const tabelasAntigas = await dbInstance.getAllAsync(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('setores', 'eventos_pendentes')"
+    );
+    const existiaSchemaAntigo = tabelasAntigas.length > 0;
+
     await dbInstance.execAsync(`
         PRAGMA journal_mode = WAL;
 
@@ -28,104 +51,98 @@ export async function getDb() {
             valor TEXT
         );
 
-        -- Chave primária é "id" (o id numérico do item no servidor),
-        -- NÃO "codigo" — uma etiqueta de patrimônio física pode estar
-        -- colada em mais de um bem por engano, e nesse caso dois itens
-        -- DIFERENTES têm o mesmo "codigo" de verdade (ver
-        -- patrimonio_duplicado). "codigo" como chave primária impedia
-        -- os dois de caberem no cache ao mesmo tempo — um sumia.
-        CREATE TABLE IF NOT EXISTS itens (
+        CREATE TABLE IF NOT EXISTS departamentos (
             id TEXT PRIMARY KEY NOT NULL,
-            codigo TEXT,
-            numero_etiqueta TEXT,
-            patrimonio_duplicado INTEGER NOT NULL DEFAULT 0,
-            descricao TEXT NOT NULL,
-            categoria TEXT,
-            observacoes TEXT,
-            situacao_atual TEXT NOT NULL,
-            setor_atual TEXT
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_itens_codigo ON itens (codigo);
-        CREATE INDEX IF NOT EXISTS idx_itens_numero_etiqueta ON itens (numero_etiqueta);
-
-        CREATE TABLE IF NOT EXISTS setores (
-            id INTEGER PRIMARY KEY NOT NULL,
             nome TEXT NOT NULL
         );
 
-        CREATE TABLE IF NOT EXISTS eventos_pendentes (
-            uuid_evento TEXT PRIMARY KEY NOT NULL,
+        CREATE TABLE IF NOT EXISTS itens (
+            id TEXT PRIMARY KEY NOT NULL,
+            descricao TEXT NOT NULL,
+            categoria TEXT,
+            observacoes TEXT,
+            departamento_id TEXT NOT NULL,
+            departamento_nome TEXT,
+            terminal TEXT,
+            localizacao_fisica TEXT,
+            situacao_atual TEXT NOT NULL,
+            versao INTEGER NOT NULL DEFAULT 1,
+            foto_cadastro_url TEXT,
+            atualizado_em TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_itens_departamento_id ON itens (departamento_id);
+
+        -- "estado" segue §5.2 do doc: PENDENTE | ENVIANDO | SINCRONIZADO |
+        -- CONFLITO | REJEITADO. "payload" é o JSON cru que vai direto no
+        -- corpo de POST /api/v1/mobile/operations (ver syncService.js) —
+        -- evita ter que recompor o formato certo por tipo de operação na
+        -- hora de reenviar.
+        CREATE TABLE IF NOT EXISTS operacoes (
+            operation_id TEXT PRIMARY KEY NOT NULL,
+            tipo TEXT NOT NULL,
             item_id TEXT,
-            item_codigo TEXT,
-            setor_novo_id INTEGER,
-            situacao_nova TEXT,
-            observacao TEXT,
-            timestamp_evento TEXT NOT NULL,
+            client_item_id TEXT,
+            payload TEXT NOT NULL,
+            base_version INTEGER,
+            estado TEXT NOT NULL DEFAULT 'PENDENTE',
+            tentativas INTEGER NOT NULL DEFAULT 0,
+            ultimo_erro TEXT,
             criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_operacoes_estado ON operacoes (estado);
+
+        CREATE TABLE IF NOT EXISTS fotos_pendentes (
+            id TEXT PRIMARY KEY NOT NULL,
+            operation_id TEXT NOT NULL,
+            local_uri TEXT NOT NULL,
+            hash TEXT,
+            tamanho INTEGER,
+            status TEXT NOT NULL DEFAULT 'PENDENTE'
+        );
+
+        -- Uma linha só (chave fixa "principal") guardando o cursor
+        -- opaco do último pull incremental bem-sucedido — ver
+        -- docs/construcao_app_mobile.md §6.2: o cursor é emitido pelo
+        -- servidor, nunca calculado localmente.
+        CREATE TABLE IF NOT EXISTS sync_state (
+            chave TEXT PRIMARY KEY NOT NULL,
+            cursor TEXT,
+            ultima_sincronizacao_em TEXT
         );
     `);
 
-    // Migração pra quem já tinha o app instalado antes da coluna
-    // "numero_etiqueta" existir — CREATE TABLE IF NOT EXISTS não
-    // altera uma tabela que já existe, então tenta adicionar a
-    // coluna à parte e ignora o erro se ela já estiver lá.
-    try {
-        await dbInstance.execAsync('ALTER TABLE itens ADD COLUMN numero_etiqueta TEXT;');
-    } catch (err) {
-        if (!String(err.message).includes('duplicate column')) throw err;
-    }
+    if (existiaSchemaAntigo) {
+        // Preserva a fila antiga de movimentação (se houver) convertendo
+        // pro formato novo de "operacoes", em vez de simplesmente apagar
+        // — é a única coisa nesse schema que não é só cache. Itens sem
+        // "setor_novo_id"/"situacao_nova" (nenhuma mudança de verdade) são
+        // descartados; o resto vira operação MOVIMENTACAO com
+        // base_version 1 (não tínhamos controle de versão antes — na
+        // pior das hipóteses um conflito real aparece como CONFLITO na
+        // primeira sincronização, nunca como sobrescrita silenciosa).
+        try {
+            const eventosAntigos = await dbInstance.getAllAsync('SELECT * FROM eventos_pendentes');
+            for (const evento of eventosAntigos) {
+                if (!evento.item_id || (evento.setor_novo_id === null && !evento.situacao_nova)) continue;
+                await dbInstance.runAsync(
+                    `INSERT OR IGNORE INTO operacoes (operation_id, tipo, item_id, payload, base_version, estado, criado_em)
+                     VALUES (?, 'MOVIMENTACAO', ?, ?, 1, 'PENDENTE', ?)`,
+                    [
+                        evento.uuid_evento,
+                        evento.item_id,
+                        JSON.stringify({ situacaoNova: evento.situacao_nova ?? null, observacao: evento.observacao ?? null }),
+                        evento.criado_em,
+                    ]
+                );
+            }
+        } catch (err) {
+            console.warn('[db] falha ao migrar fila antiga de eventos_pendentes — seguindo sem ela', err);
+        }
 
-    // Migração pra quem já tinha o app instalado antes de "codigo"
-    // deixar de ser a chave primária da tabela "itens" (ver comentário
-    // acima). SQLite não permite "ALTER TABLE ... DROP/CHANGE PRIMARY
-    // KEY" direto — mas "itens" é só um CACHE (sempre repovoado do
-    // servidor), então o jeito seguro é apagar e recriar do zero: na
-    // pior das hipóteses a tela de itens fica vazia até a próxima
-    // sincronização (automática ao reconectar, ou puxão manual).
-    const infoItens = await dbInstance.getAllAsync('PRAGMA table_info(itens)');
-    const colunaId = infoItens.find((col) => col.name === 'id');
-    if (!colunaId || colunaId.pk !== 1) {
-        await dbInstance.execAsync('DROP TABLE itens;');
-        await dbInstance.execAsync(`
-            CREATE TABLE itens (
-                id TEXT PRIMARY KEY NOT NULL,
-                codigo TEXT,
-                numero_etiqueta TEXT,
-                patrimonio_duplicado INTEGER NOT NULL DEFAULT 0,
-                descricao TEXT NOT NULL,
-                categoria TEXT,
-                situacao_atual TEXT NOT NULL,
-                setor_atual TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_itens_codigo ON itens (codigo);
-            CREATE INDEX IF NOT EXISTS idx_itens_numero_etiqueta ON itens (numero_etiqueta);
-        `);
-    }
-
-    // Mesma ideia pra "patrimonio_duplicado", caso a tabela já exista
-    // no formato novo (com "id") mas ainda sem essa coluna.
-    try {
-        await dbInstance.execAsync('ALTER TABLE itens ADD COLUMN patrimonio_duplicado INTEGER NOT NULL DEFAULT 0;');
-    } catch (err) {
-        if (!String(err.message).includes('duplicate column')) throw err;
-    }
-
-    // Migração pra quem já tinha o app instalado antes do campo
-    // "observações" existir no item.
-    try {
-        await dbInstance.execAsync('ALTER TABLE itens ADD COLUMN observacoes TEXT;');
-    } catch (err) {
-        if (!String(err.message).includes('duplicate column')) throw err;
-    }
-
-    // "eventos_pendentes" guarda uma fila real (não é só cache) — aqui
-    // só ADICIONA a coluna nova (item_id), nunca apaga a tabela, pra
-    // não perder movimentação feita offline que ainda não sincronizou.
-    try {
-        await dbInstance.execAsync('ALTER TABLE eventos_pendentes ADD COLUMN item_id TEXT;');
-    } catch (err) {
-        if (!String(err.message).includes('duplicate column')) throw err;
+        await dbInstance.execAsync('DROP TABLE IF EXISTS setores;');
+        await dbInstance.execAsync('DROP TABLE IF EXISTS eventos_pendentes;');
     }
 
     return dbInstance;

@@ -1,32 +1,29 @@
 // Histórico completo de um item — SEMPRE buscado da API, nunca
 // cacheado localmente (ver decisão de arquitetura). Só funciona
 // online; a tela de detalhe já esconde o link quando offline.
-
+//
+// Fase 1 da reformulação do app mobile: "setorNovo" virou
+// "departamentoNovo" (ver GET /itens/:id/eventos no backend,
+// itens.controller.js#listarHistorico — devolve só {nome}, sem
+// terminal). A tabela ROTULOS_TERMINAL que existia aqui antes não
+// fazia mais sentido nesse evento (o terminal é um campo do item, não
+// da movimentação entre departamentos) — removida.
 import React, { useEffect, useState } from 'react';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator } from 'react-native';
 import { api } from '../services/api';
 import Badge from '../components/Badge';
 import { colors, spacing, infoSituacao } from '../theme';
 
-const ROTULOS_TERMINAL = {
-    sao_joaquim: 'São Joaquim',
-    bom_despacho: 'Bom Despacho',
-    ferry_boat: 'Ferry Boat',
-};
-
 export default function HistoricoScreen({ route }) {
-    const { id } = route.params;
+    const { itemId } = route.params;
     const [eventos, setEventos] = useState(null);
 
     useEffect(() => {
         (async () => {
-            // "codigo" não é mais único, então a navegação já vem com o
-            // id numérico do item (ver ItemDetalheScreen.js) — sem mais
-            // precisar descobrir o id a partir do código.
-            const lista = await api.buscarHistoricoItem(id).catch(() => []);
+            const lista = await api.buscarHistoricoItem(itemId).catch(() => []);
             setEventos(lista);
         })();
-    }, [id]);
+    }, [itemId]);
 
     if (!eventos) return <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />;
 
@@ -45,10 +42,8 @@ export default function HistoricoScreen({ route }) {
                             {new Date(evento.timestampEvento).toLocaleString('pt-BR')}
                         </Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: 4 }}>
-                            {evento.setorNovo && (
-                                <Text style={styles.texto}>
-                                    {(ROTULOS_TERMINAL[evento.setorNovo.terminal] ?? evento.setorNovo.terminal)} — {evento.setorNovo.nome}
-                                </Text>
+                            {evento.departamentoNovo && (
+                                <Text style={styles.texto}>{evento.departamentoNovo.nome}</Text>
                             )}
                             {situacao && <Badge texto={situacao.rotulo} bg={situacao.bg} cor={situacao.cor} />}
                         </View>

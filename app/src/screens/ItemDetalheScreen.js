@@ -2,36 +2,49 @@
 // e registro de movimentação. O botão de histórico completo só
 // aparece quando o app está online (buscado sob demanda, nunca
 // cacheado — ver decisão de arquitetura).
-
+//
+// Fase 1 da reformulação do app mobile: "setor" virou "departamento";
+// "código"/"etiqueta duplicada" saiu por completo (bipagem removida);
+// a checagem de permissão por papel usava 'cadastrador', que não
+// existe mais no enum atual (admin/gerencia/supervisor/encarregado/
+// operador) — esse bug também é corrigido aqui. A movimentação
+// offline agora viaja como uma operação com baseVersion (ver §5.2/
+// §6.4), não mais um evento solto sem controle de conflito.
+// Comparação de foto de cadastro x foto atual e conferência com
+// evidência fotográfica (§4.4) são Fase 2.
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
 import * as Crypto from 'expo-crypto';
-import { buscarItemPorId, listarSetoresLocais, enfileirarEvento, aplicarEventoNoCacheLocal, aplicarEdicaoNoCacheLocal } from '../database/queries';
+import {
+    buscarItemPorId,
+    listarDepartamentosLocais,
+    enfileirarOperacao,
+    aplicarMovimentacaoNoCacheLocal,
+    aplicarEdicaoNoCacheLocal,
+} from '../database/queries';
 import { useConnectivity } from '../contexts/ConnectivityContext';
-import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
-import { enviarEventosPendentes } from '../services/syncService';
+import { enviarOperacoesPendentes } from '../services/syncService';
 import Botao from '../components/Botao';
 import Badge from '../components/Badge';
 import Cartao from '../components/Cartao';
 import Campo from '../components/Campo';
+import SeletorBusca from '../components/SeletorBusca';
 import { colors, spacing, typography, infoSituacao } from '../theme';
 
 const SITUACOES = ['bom', 'ruim'];
 
 export default function ItemDetalheScreen({ route, navigation }) {
-    const { id } = route.params;
+    const { itemId } = route.params;
     const { isOnline } = useConnectivity();
-    const { usuario } = useAuth();
     const toast = useToast();
-    const podeEditar = usuario?.papel === 'admin' || usuario?.papel === 'cadastrador';
 
     const [item, setItem] = useState(null);
     const [carregando, setCarregando] = useState(true);
-    const [setores, setSetores] = useState([]);
-    const [setorSelecionado, setSetorSelecionado] = useState(null);
+    const [departamentos, setDepartamentos] = useState([]);
+    const [departamentoSelecionado, setDepartamentoSelecionado] = useState(null);
     const [situacaoSelecionada, setSituacaoSelecionada] = useState(null);
     const [salvando, setSalvando] = useState(false);
 
@@ -43,24 +56,21 @@ export default function ItemDetalheScreen({ route, navigation }) {
 
     useEffect(() => {
         (async () => {
-            const itemAtual = await buscarItemPorId(id);
-            const setoresLocais = await listarSetoresLocais();
+            const itemAtual = await buscarItemPorId(itemId);
+            const departamentosLocais = await listarDepartamentosLocais();
             setItem(itemAtual ?? null);
-            setSetores(setoresLocais);
+            setDepartamentos(departamentosLocais);
             setSituacaoSelecionada(itemAtual?.situacao_atual);
-            const setorAtual = setoresLocais.find((s) => s.nome === itemAtual?.setor_atual);
-            setSetorSelecionado(setorAtual?.id ?? null);
+            setDepartamentoSelecionado(itemAtual?.departamento_id ?? null);
             setCarregando(false);
         })();
-    }, [id]);
+    }, [itemId]);
 
     if (carregando) return <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />;
 
-    // Item não existe mais no cache local — provavelmente foi excluído
-    // no servidor e o cache já sincronizou essa remoção (ver
-    // upsertItens em database/queries.js), ou o id é inválido. ANTES,
-    // isso deixava a tela girando um spinner pra sempre, sem nenhuma
-    // mensagem nem jeito de voltar (ver auditoria QA — 02/12/2026).
+    // Item não existe mais no cache local — foi excluído no servidor e
+    // o pull incremental já aplicou o tombstone (ver upsertItens/
+    // removerItensLocais em database/queries.js), ou o id é inválido.
     if (!item) {
         return (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, backgroundColor: colors.bg }}>
@@ -69,7 +79,7 @@ export default function ItemDetalheScreen({ route, navigation }) {
                 </Text>
                 <Text style={{ ...typography.body, color: colors.textMuted, textAlign: 'center', marginBottom: spacing.lg }}>
                     Esse item não está mais no cache local do aparelho — pode ter sido excluído, ou o
-                    cache ainda não sincronizou. Tente sincronizar na tela de Configurações.
+                    cache ainda não sincronizou. Tente sincronizar na lista de itens.
                 </Text>
                 <Botao titulo="Voltar" variante="secondary" onPress={() => navigation.goBack()} />
             </View>
@@ -79,32 +89,41 @@ export default function ItemDetalheScreen({ route, navigation }) {
     async function registrarMovimentacao() {
         setSalvando(true);
 
-        const novoSetorNome = setores.find((s) => s.id === setorSelecionado)?.nome ?? null;
-        const mudouSetor = novoSetorNome !== item.setor_atual;
+        const departamentoNovo = departamentos.find((d) => d.id === departamentoSelecionado) ?? null;
+        const mudouDepartamento = String(departamentoSelecionado) !== String(item.departamento_id);
         const mudouSituacao = situacaoSelecionada !== item.situacao_atual;
 
-        if (!mudouSetor && !mudouSituacao) {
+        if (!mudouDepartamento && !mudouSituacao) {
             setSalvando(false);
             navigation.goBack();
             return;
         }
 
         try {
-            // O timestamp é do PRÓPRIO APARELHO — decisão de arquitetura:
-            // a ordem "oficial" dos eventos é definida por ele, não pela
-            // ordem de chegada ao servidor.
-            await enfileirarEvento({
-                uuidEvento: Crypto.randomUUID(),
+            // O baseVersion é a versão do item que esta tela viu por
+            // último — é o que permite ao servidor detectar se alguém
+            // mudou o item enquanto o aparelho estava offline (ver
+            // docs/construcao_app_mobile.md §6.4), em vez de aceitar
+            // sempre "o último que chegou".
+            const operationId = Crypto.randomUUID();
+            await enfileirarOperacao({
+                operationId,
+                tipo: 'MOVIMENTACAO',
                 itemId: item.id,
-                itemCodigo: item.codigo,
-                setorNovoId: mudouSetor ? setorSelecionado : null,
-                situacaoNova: mudouSituacao ? situacaoSelecionada : null,
-                timestampEvento: new Date().toISOString(),
+                baseVersion: item.versao,
+                payload: {
+                    departamentoNovoId: mudouDepartamento ? departamentoSelecionado : undefined,
+                    situacaoNova: mudouSituacao ? situacaoSelecionada : undefined,
+                },
             });
 
-            // Reflete a mudança no cache local na hora, sem esperar sync
-            await aplicarEventoNoCacheLocal(item.id, {
-                setorNovoNome: mudouSetor ? novoSetorNome : null,
+            // Reflete a mudança no cache local na hora (otimista), sem
+            // esperar a sincronização — "versao" só é atualizada de
+            // verdade quando o servidor confirmar (ver syncService.js),
+            // pra não invalidar o baseVersion que acabou de ser enfileirado.
+            await aplicarMovimentacaoNoCacheLocal(item.id, {
+                departamentoNovoId: mudouDepartamento ? departamentoSelecionado : null,
+                departamentoNovoNome: mudouDepartamento ? departamentoNovo?.nome : null,
                 situacaoNova: mudouSituacao ? situacaoSelecionada : null,
             });
 
@@ -112,18 +131,13 @@ export default function ItemDetalheScreen({ route, navigation }) {
             navigation.goBack();
 
             // Dispara o envio da fila agora mesmo se já estiver online —
-            // sem isso, o evento só saía do aparelho na próxima vez que a
-            // conectividade mudasse de "inalcançável" pra "alcançável"
-            // (ver ConnectivityContext), o que nunca acontece se o
-            // aparelho ficou online o tempo todo. Resultado visível era
-            // a tela de Monitoramento do painel não mostrar nada mesmo
-            // depois de uma movimentação feita com o app online — o
-            // evento ficava preso na fila local até o próximo puxão
-            // manual ou reconexão. Fire-and-forget: falha aqui não é
-            // erro pro usuário, o evento continua seguro na fila e tenta
-            // de novo na próxima sincronização.
+            // sem isso, a operação só sairia do aparelho na próxima vez
+            // que a conectividade mudasse de "inalcançável" pra
+            // "alcançável" (ver ConnectivityContext). Fire-and-forget:
+            // falha aqui não é erro pro usuário, a operação continua
+            // segura na fila e tenta de novo na próxima sincronização.
             if (isOnline) {
-                enviarEventosPendentes().catch((err) => {
+                enviarOperacoesPendentes().catch((err) => {
                     console.warn('Envio imediato da fila falhou (fica pra próxima sincronização):', err.message);
                 });
             }
@@ -134,9 +148,8 @@ export default function ItemDetalheScreen({ route, navigation }) {
         }
     }
 
-    // Edição cadastral (descrição/categoria) exige conexão — mas agora
-    // o cache local guarda o id numérico do item, então não precisa
-    // mais de um passo extra só pra descobrir o id no servidor.
+    // Edição cadastral (descrição/categoria) exige conexão — ver
+    // docs/construcao_app_mobile.md §5.3.
     function iniciarEdicao() {
         setDescricaoEdit(item.descricao);
         setCategoriaEdit(item.categoria ?? '');
@@ -171,19 +184,6 @@ export default function ItemDetalheScreen({ route, navigation }) {
 
     return (
         <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={styles.container}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
-                <Text style={styles.codigo}>{item.codigo}</Text>
-                {!!item.patrimonio_duplicado && (
-                    <Badge texto="Etiqueta duplicada" bg={colors.warningBg} cor={colors.warning} />
-                )}
-            </View>
-            {!!item.patrimonio_duplicado && (
-                <Text style={styles.avisoDuplicado}>
-                    Essa etiqueta física está colada em mais de um item — outro bem no sistema usa o
-                    mesmo número. Confira fisicamente qual é este.
-                </Text>
-            )}
-
             {editando ? (
                 <Cartao style={{ marginTop: spacing.xs }}>
                     <Campo label="Descrição" value={descricaoEdit} onChangeText={setDescricaoEdit} />
@@ -207,7 +207,8 @@ export default function ItemDetalheScreen({ route, navigation }) {
                     <Text style={styles.descricao}>{item.descricao}</Text>
                     {item.categoria && <Text style={styles.categoria}>{item.categoria}</Text>}
                     {item.observacoes && <Text style={styles.observacoes}>{item.observacoes}</Text>}
-                    {podeEditar && isOnline && (
+                    {item.localizacao_fisica && <Text style={styles.observacoes}>{item.localizacao_fisica}</Text>}
+                    {isOnline && (
                         <Text style={styles.linkEditar} onPress={iniciarEdicao}>
                             Editar
                         </Text>
@@ -217,22 +218,18 @@ export default function ItemDetalheScreen({ route, navigation }) {
 
             <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs, marginBottom: spacing.md }}>
                 <Badge texto={situacaoAtual.rotulo} bg={situacaoAtual.bg} cor={situacaoAtual.cor} />
-                <Badge
-                    texto={item.setor_atual ?? 'Sem setor'}
-                    bg="#E7EEF5"
-                    cor={colors.primary}
-                />
+                <Badge texto={item.departamento_nome ?? 'Sem departamento'} bg="#E7EEF5" cor={colors.primary} />
             </View>
 
             <Cartao>
-                <Text style={styles.label}>Setor</Text>
-                <View style={styles.pickerBorda}>
-                    <Picker selectedValue={setorSelecionado} onValueChange={setSetorSelecionado}>
-                        {setores.map((s) => (
-                            <Picker.Item key={s.id} label={s.nome} value={s.id} />
-                        ))}
-                    </Picker>
-                </View>
+                <Text style={styles.label}>Departamento</Text>
+                <SeletorBusca
+                    opcoes={departamentos.map((d) => ({ id: d.id, nome: d.nome }))}
+                    valorId={departamentoSelecionado}
+                    onSelecionar={setDepartamentoSelecionado}
+                    placeholder="Buscar departamento..."
+                    opcaoVazia={null}
+                />
 
                 <Text style={styles.label}>Situação</Text>
                 <View style={styles.pickerBorda}>
@@ -255,7 +252,7 @@ export default function ItemDetalheScreen({ route, navigation }) {
             {isOnline ? (
                 <Text
                     style={styles.linkHistorico}
-                    onPress={() => navigation.navigate('Historico', { id: item.id })}
+                    onPress={() => navigation.navigate('Historico', { itemId: item.id })}
                 >
                     Ver histórico completo
                 </Text>
@@ -270,8 +267,6 @@ export default function ItemDetalheScreen({ route, navigation }) {
 
 const styles = StyleSheet.create({
     container: { padding: spacing.lg, paddingBottom: spacing.xl },
-    codigo: { fontSize: 13, color: colors.textMuted, fontWeight: '600' },
-    avisoDuplicado: { ...typography.body, fontSize: 12, color: colors.warning, marginTop: 4, marginBottom: spacing.xs },
     descricao: { ...typography.title, marginBottom: 2 },
     categoria: { fontSize: 14, color: colors.textMuted, marginBottom: spacing.xs },
     observacoes: { fontSize: 13, color: colors.textMuted, marginBottom: spacing.xs, fontStyle: 'italic' },

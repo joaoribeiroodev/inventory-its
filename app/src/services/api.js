@@ -1,7 +1,16 @@
 // Cliente HTTP simples (fetch nativo), montando a base URL a
 // partir do que está salvo no banco local (editável na tela de
 // Configurações).
-
+//
+// Fase 1 da reformulação do app mobile (ver
+// docs/construcao_app_mobile.md §6): passa a falar com /api/v1 em vez
+// de /api — contrato versionado, com os endpoints exclusivos de
+// bootstrap/pull/push do app mobile (ver backend/openapi.v1.yaml).
+// /setores, /lotes/pendentes e /lotes NÃO EXISTEM MAIS no backend
+// (removidos na reformulação de 02/12/2026) — as chamadas antigas pra
+// eles já estavam quebradas antes desta Fase 1 (ver histórico/log de
+// erro em produção), não é uma funcionalidade que está sendo tirada
+// agora.
 import { getServerUrl, getToken } from '../database/queries';
 
 // Reporta uma falha ao log central do sistema (ver tela de
@@ -42,7 +51,7 @@ async function requisitar(caminho, opcoes = {}) {
 
     let resposta;
     try {
-        resposta = await fetch(`${baseUrl}/api${caminho}`, {
+        resposta = await fetch(`${baseUrl}/api/v1${caminho}`, {
             ...opcoes,
             headers: {
                 'Content-Type': 'application/json',
@@ -115,19 +124,29 @@ export const api = {
     login: (identificador, senha) =>
         requisitar('/auth/login', { method: 'POST', body: JSON.stringify({ identificador, senha }) }),
 
-    buscarItensParaSync: () => requisitar('/itens/sync'),
-    buscarSetores: () => requisitar('/setores'),
+    // Estado inicial completo (ver docs/construcao_app_mobile.md §6.1)
+    // — substitui as antigas buscarItensParaSync()/buscarSetores().
+    bootstrap: () => requisitar('/mobile/bootstrap'),
+
+    // Pull incremental por cursor opaco, emitido pelo próprio servidor
+    // (ver §6.2) — nunca construído a partir da hora do aparelho.
+    sincronizarCursor: (cursor) => requisitar(`/mobile/sync${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
+
+    // Push idempotente de operações feitas offline (ver §6.3) —
+    // substitui o antigo sincronizarEventos()/POST /eventos/sync.
+    enviarOperacoes: (dispositivoIdentificador, operacoes) =>
+        requisitar('/mobile/operations', {
+            method: 'POST',
+            body: JSON.stringify({ dispositivoIdentificador, operacoes }),
+        }),
+
     buscarHistoricoItem: (id) => requisitar(`/itens/${id}/eventos`),
     criarItem: (dados) => requisitar('/itens', { method: 'POST', body: JSON.stringify(dados) }),
     atualizarItem: (id, dados) =>
         requisitar(`/itens/${id}`, { method: 'PUT', body: JSON.stringify(dados) }),
-
-    listarLotesPendentes: () => requisitar('/lotes/pendentes'),
-    gerarLote: (dados) => requisitar('/lotes', { method: 'POST', body: JSON.stringify(dados) }),
-
-    sincronizarEventos: (dispositivoIdentificador, eventos) =>
-        requisitar('/eventos/sync', {
-            method: 'POST',
-            body: JSON.stringify({ dispositivoIdentificador, eventos }),
-        }),
+    // Movimentação ONLINE (equivalente à operação MOVIMENTACAO offline,
+    // mas direta — usada quando o app está conectado e não precisa
+    // passar pela fila; ver POST /itens/:id/movimentar no backend).
+    movimentarItem: (id, dados) =>
+        requisitar(`/itens/${id}/movimentar`, { method: 'POST', body: JSON.stringify(dados) }),
 };
