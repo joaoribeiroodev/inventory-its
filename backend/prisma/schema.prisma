@@ -85,6 +85,7 @@ model Departamento {
   itens             Item[]               @relation("ItemDepartamento")
   eventosAnteriores EventoMovimentacao[] @relation("DepartamentoAnterior")
   eventosNovos      EventoMovimentacao[] @relation("DepartamentoNovo")
+  campanhas         Campanha[]
 
   @@map("departamentos")
 }
@@ -132,10 +133,15 @@ model Usuario {
 
   departamentos   UsuarioDepartamento[]
   dispositivos    Dispositivo[]
+  dispositivosRevogados Dispositivo[]  @relation("DispositivoRevogadoPor")
   itensCriados    Item[]               @relation("ItemCriadoPor")
   eventos         EventoMovimentacao[]
   fotos           Foto[]
   conferencias    Conferencia[]
+  campanhasCriadas  Campanha[]         @relation("CampanhaCriadoPor")
+  campanhasFechadas Campanha[]         @relation("CampanhaFechadaPor")
+  campanhaEquipe    CampanhaEquipe[]
+  campanhaItensReabertos CampanhaItem[] @relation("CampanhaItemReabertoPor")
 
   @@map("usuarios")
 }
@@ -148,9 +154,17 @@ model Dispositivo {
   ultimaSincronizacaoEm DateTime? @map("ultima_sincronizacao_em")
   criadoEm              DateTime  @default(now()) @map("criado_em")
 
-  usuario      Usuario              @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
-  eventos      EventoMovimentacao[]
-  conferencias Conferencia[]
+  // Revogação de dispositivo (doc §8: "permitir revogação de
+  // dispositivo no web"). Um dispositivo revogado continua existindo
+  // (histórico de eventos/conferências preservado), mas toda rota
+  // /api/v1/mobile/* passa a rejeitar esse dispositivoId.
+  revogadoEm DateTime? @map("revogado_em")
+  revogadoPor BigInt?  @map("revogado_por")
+
+  usuario         Usuario              @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  revogadoPorUsuario Usuario?          @relation("DispositivoRevogadoPor", fields: [revogadoPor], references: [id])
+  eventos         EventoMovimentacao[]
+  conferencias    Conferencia[]
 
   @@map("dispositivos")
 }
@@ -203,6 +217,7 @@ model Item {
   eventos          EventoMovimentacao[]
   fotos            Foto[]
   conferencias     Conferencia[]
+  campanhaItens    CampanhaItem[]
 
   @@map("itens")
   @@index([departamentoId])
@@ -324,6 +339,7 @@ model Conferencia {
   usuario     Usuario      @relation(fields: [usuarioId], references: [id])
   dispositivo Dispositivo? @relation(fields: [dispositivoId], references: [id])
   fotos       Foto[]
+  campanhaItem CampanhaItem?
 
   @@map("conferencias")
   @@index([itemId, timestampEvento])
@@ -352,6 +368,99 @@ model ItemRemovido {
 // resposta, por exemplo) — o operationId como chave primária faz o
 // servidor reconhecer um reenvio e devolver o resultado já
 // calculado ("already_applied") em vez de aplicar a operação de novo.
+// Fase 3 da reformulação do app mobile (ver
+// docs/construcao_app_mobile.md, §10 e §11-Fase 3): uma campanha de
+// inventário é criada no web — departamento, período, equipe,
+// exigência de foto e o conjunto de itens atribuídos — e o mobile só
+// mostra ao usuário a campanha e os itens que lhe foram atribuídos.
+enum StatusCampanha {
+  aberta
+  fechada
+}
+
+// Cada item atribuído a uma campanha carrega seu próprio progresso.
+// "nao_acessivel" (resultado de conferência que não é nem achado nem
+// claramente divergente/ausente, ex. item trancado numa sala sem
+// acesso no momento) é tratado aqui como "divergente" — precisa de
+// alguém revisar antes de fechar o ciclo, mesmo não sendo uma
+// divergência de cadastro propriamente dita.
+enum StatusCampanhaItem {
+  pendente
+  conferido
+  divergente
+  ausente
+}
+
+model Campanha {
+  id             BigInt   @id @default(autoincrement())
+  departamentoId BigInt   @map("departamento_id")
+  titulo         String   @db.VarChar(150)
+  periodoInicio  DateTime @map("periodo_inicio")
+  periodoFim     DateTime @map("periodo_fim")
+  exigeFoto      Boolean  @default(true) @map("exige_foto")
+  status         StatusCampanha @default(aberta)
+
+  criadoPor BigInt   @map("criado_por")
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  // Preenchidos só no fechamento (§10: "o fechamento gera relatório e
+  // congela o resultado, mantendo correções posteriores como eventos
+  // novos" — por isso o fechamento não apaga/edita CampanhaItem, só
+  // marca a campanha como fechada e passa a rejeitar novas
+  // conferências vinculadas a ela).
+  fechadaEm DateTime? @map("fechada_em")
+  fechadaPor BigInt?  @map("fechada_por")
+
+  departamento      Departamento     @relation(fields: [departamentoId], references: [id])
+  criadoPorUsuario  Usuario          @relation("CampanhaCriadoPor", fields: [criadoPor], references: [id])
+  fechadaPorUsuario Usuario?         @relation("CampanhaFechadaPor", fields: [fechadaPor], references: [id])
+  equipe            CampanhaEquipe[]
+  itens             CampanhaItem[]
+
+  @@map("campanhas")
+  @@index([departamentoId, status])
+}
+
+// Equipe da campanha (§10: "equipe") — quem vê essa campanha no
+// mobile. Times, não só indivíduos: qualquer membro da equipe pode
+// conferir qualquer item atribuído à campanha (não há atribuição
+// individual de item-pra-pessoa nesta primeira versão).
+model CampanhaEquipe {
+  campanhaId BigInt @map("campanha_id")
+  usuarioId  BigInt @map("usuario_id")
+
+  campanha Campanha @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  usuario  Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@id([campanhaId, usuarioId])
+  @@map("campanha_equipe")
+}
+
+model CampanhaItem {
+  id         BigInt @id @default(autoincrement())
+  campanhaId BigInt @map("campanha_id")
+  itemId     BigInt @map("item_id")
+  status     StatusCampanhaItem @default(pendente)
+
+  // Última conferência que resolveu este item nesta campanha. Uma
+  // reabertura (supervisor) limpa esse vínculo e volta o status pra
+  // pendente, permitindo nova conferência (§10: "pode ser reaberto
+  // por supervisor").
+  conferenciaId BigInt? @unique @map("conferencia_id")
+
+  reabertoEm  DateTime? @map("reaberto_em")
+  reabertoPor BigInt?   @map("reaberto_por")
+
+  campanha           Campanha     @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
+  item               Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  conferencia        Conferencia? @relation(fields: [conferenciaId], references: [id])
+  reabertoPorUsuario Usuario?     @relation("CampanhaItemReabertoPor", fields: [reabertoPor], references: [id])
+
+  @@unique([campanhaId, itemId])
+  @@map("campanha_itens")
+  @@index([campanhaId, status])
+}
+
 model OperacaoMobile {
   operationId   String   @id @map("operation_id") @db.Char(36)
   dispositivoId BigInt   @map("dispositivo_id")

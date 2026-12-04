@@ -63,10 +63,16 @@ export default function InicioScreen({ navigation }) {
             </Cartao>
 
             <Botao
-                titulo="Conferir item"
+                titulo="Minha campanha de inventário"
                 variante="accent"
-                onPress={() => navigation.navigate('Itens')}
+                onPress={() => navigation.navigate('Campanha')}
                 style={{ marginTop: spacing.lg }}
+            />
+            <Botao
+                titulo="Conferir item"
+                variante="secondary"
+                onPress={() => navigation.navigate('Itens')}
+                style={{ marginTop: spacing.sm }}
             />
             <Botao
                 titulo="+ Novo item"

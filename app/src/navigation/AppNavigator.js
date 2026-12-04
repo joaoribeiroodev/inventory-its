@@ -13,6 +13,7 @@ import HistoricoScreen from '../screens/HistoricoScreen';
 import ItensListaScreen from '../screens/ItensListaScreen';
 import ItemFormScreen from '../screens/ItemFormScreen';
 import ConferenciaScreen from '../screens/ConferenciaScreen';
+import CampanhaScreen from '../screens/CampanhaScreen';
 import FilaScreen from '../screens/FilaScreen';
 import ConfiguracoesScreen from '../screens/ConfiguracoesScreen';
 import { colors } from '../theme';
@@ -96,6 +97,7 @@ export default function AppNavigator() {
                         <Stack.Screen name="Historico" component={HistoricoScreen} options={{ title: 'Histórico' }} />
                         <Stack.Screen name="ItemForm" component={ItemFormScreen} options={{ title: 'Novo item' }} />
                         <Stack.Screen name="Conferencia" component={ConferenciaScreen} options={{ title: 'Conferência' }} />
+                        <Stack.Screen name="Campanha" component={CampanhaScreen} options={{ title: 'Campanha de inventário' }} />
                         <Stack.Screen name="Fila" component={FilaScreen} options={{ title: 'Fila de sincronização' }} />
                     </>
                 )}

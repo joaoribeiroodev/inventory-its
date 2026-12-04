@@ -14,6 +14,13 @@ info:
     do código, então qualquer mudança de rota precisa manter os dois
     em sincronia manualmente (igual já acontece entre schema.prisma e
     schema.sql).
+
+    Fase 3 (doc §8): toda rota sob /mobile aceita dois headers
+    opcionais — X-App-Version (versão do app, bloqueia com 426 se
+    abaixo da mínima aceita) e X-Dispositivo-Id (identificador do
+    dispositivo, usado pra checar revogação — 403 se o dispositivo foi
+    revogado no painel web). Nenhum dos dois é obrigatório, pra não
+    quebrar um cliente mais antigo que ainda não os envia.
 servers:
   - url: /api/v1
     description: Contrato versionado (web e mobile)
@@ -158,6 +165,61 @@ paths:
           description: Lote inválido ou acima do limite
         "403":
           description: Dispositivo já registrado para outro usuário
+        "426":
+          description: >
+            Versão do app (header X-App-Version) abaixo da versão
+            mínima aceita (Fase 3, doc §8) — devolve versaoMinimaApp
+            no corpo. Enviado por todas as rotas de /mobile, não só
+            esta.
+
+  /mobile/campanha-atual:
+    get:
+      summary: Campanha(s) abertas em que o usuário logado está na equipe
+      description: >
+        Fase 3 (ver docs/construcao_app_mobile.md §4.1/§10). O mobile
+        nunca lista todas as campanhas — só as que o usuário tem
+        acesso, com o progresso nos mesmos 4 baldes da tela Início
+        (conferidos/divergentes/ausentes/pendentes) e a fila de itens
+        ainda pendentes nela, pra alimentar a tela de Campanha.
+      responses:
+        "200":
+          description: Campanhas abertas do usuário
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  campanhas:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        titulo: { type: string }
+                        departamento:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            nome: { type: string }
+                        periodoInicio: { type: string, format: date-time }
+                        periodoFim: { type: string, format: date-time }
+                        exigeFoto: { type: boolean }
+                        totalItens: { type: integer }
+                        progresso:
+                          type: object
+                          properties:
+                            pendente: { type: integer }
+                            conferido: { type: integer }
+                            divergente: { type: integer }
+                            ausente: { type: integer }
+                        itensPendentes:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              itemId: { type: string }
+                              descricao: { type: string }
+                              localizacaoFisica: { type: string, nullable: true }
 
   /itens:
     get:
@@ -449,6 +511,16 @@ components:
             Obrigatório e não pode ser vazio — ver critério de aceite
             "uma conferência sem foto atual nunca é marcada como
             concluída".
+        campanhaId:
+          type: string
+          description: >
+            Opcional (Fase 3) — quando a conferência resolve um item
+            atribuído a uma campanha de inventário (ver GET
+            /mobile/campanha-atual), vincula a conferência a ela: o
+            item precisa estar atribuído a essa campanha, o usuário
+            precisa estar na equipe dela, e ela precisa estar aberta.
+            Sem esse campo, a conferência é avulsa (fora de campanha),
+            igual à Fase 2.
 
     ResultadoOperacao:
       type: object

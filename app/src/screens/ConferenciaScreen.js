@@ -59,7 +59,7 @@ async function salvarFotoNaPasta(uriComprimida) {
 }
 
 export default function ConferenciaScreen({ route, navigation }) {
-    const { itemId, descricaoItem } = route.params;
+    const { itemId, descricaoItem, campanhaId } = route.params;
     const toast = useToast();
     const { isOnline } = useConnectivity();
 
@@ -120,6 +120,11 @@ export default function ConferenciaScreen({ route, navigation }) {
                     situacaoObservada: situacaoObservada || undefined,
                     localizacaoObservada: localizacaoObservada.trim() || undefined,
                     observacao: observacao.trim() || undefined,
+                    // Fase 3 (doc §10): quando a conferência vem da fila
+                    // de uma campanha (ver CampanhaScreen.js), vincula a
+                    // conferência a ela — o servidor atualiza o
+                    // progresso da campanha (ver mobile.controller.js).
+                    campanhaId: campanhaId || undefined,
                 },
             });
 

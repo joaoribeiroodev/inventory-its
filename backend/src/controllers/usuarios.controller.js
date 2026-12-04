@@ -4,9 +4,13 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
 const { ROTULOS_TERMINAL } = require('../utils/terminal');
+const { temVisaoGlobal, departamentosDoUsuario } = require('../utils/escopoAcesso');
 
 // Todas as rotas deste controller são restritas a admin
-// (ver middleware autorizar('admin') nas rotas)
+// (ver middleware autorizar('admin') nas rotas), EXCETO listarEquipe
+// (ver rota própria em usuarios.routes.js) — usada pra montar a
+// equipe de uma campanha de inventário (Fase 3, ver campanhas
+// page no painel web), aberta também a gerência/supervisor.
 
 // Reformulação 02/12/2026 — hierarquia de 5 papéis (ver
 // schema.prisma/proposta de reformulação pro detalhe de cada um):
@@ -311,4 +315,25 @@ const atualizar = asyncHandler(async (req, res) => {
     res.json(paraResposta({ ...usuario, departamentos: usuario.departamentos.map((d) => d.departamento) }));
 });
 
-module.exports = { listar, criar, atualizar };
+
+// GET /usuarios/equipe — versão enxuta de listar(), sem dados
+// sensíveis (email/matrícula), escopada pelo(s) departamento(s) do
+// usuário logado (admin continua vendo todos). Única rota deste
+// controller que não exige papel admin — ver usuarios.routes.js.
+const listarEquipe = asyncHandler(async (req, res) => {
+    const where = temVisaoGlobal(req.usuario)
+        ? { ativo: true }
+        : {
+              ativo: true,
+              departamentos: { some: { departamentoId: { in: departamentosDoUsuario(req.usuario).map((id) => BigInt(id)) } } },
+          };
+
+    const usuarios = await prisma.usuario.findMany({
+        where,
+        select: { id: true, nome: true, papel: true },
+        orderBy: { nome: 'asc' },
+    });
+    res.json(usuarios.map((u) => ({ id: u.id.toString(), nome: u.nome, papel: u.papel })));
+});
+
+module.exports = { listar, criar, atualizar, listarEquipe };

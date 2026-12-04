@@ -51,6 +51,25 @@ const Icone = {
             <path d="M3 12h4l2-7 4 14 2-7h6" />
         </svg>
     ),
+    campanhas: (p) => (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}>
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M8 2v4M16 2v4M3 10h18" />
+            <path d="m8.5 15 2 2 4-4" />
+        </svg>
+    ),
+    dispositivos: (p) => (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}>
+            <rect x="6" y="2" width="12" height="20" rx="2" />
+            <path d="M11 18h2" />
+        </svg>
+    ),
+    conflitos: (p) => (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}>
+            <path d="M10.3 3.9 2.7 17.1a1.5 1.5 0 0 0 1.3 2.3h16a1.5 1.5 0 0 0 1.3-2.3L13.7 3.9a1.5 1.5 0 0 0-2.6 0Z" />
+            <path d="M12 9v4M12 16.2v.1" />
+        </svg>
+    ),
     sair: (p) => (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}>
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -68,6 +87,20 @@ const Icone = {
 const LINKS_BASE = [
     { href: '/itens', label: 'Itens', icone: 'itens' },
     { href: '/auditoria', label: 'Auditoria', icone: 'auditoria' },
+    // Fase 3 — ver docs/construcao_app_mobile.md §10. Toda função pode
+    // consultar; criar/fechar/reabrir é restrito a admin/gerencia/
+    // supervisor (ver campanhas.routes.js no backend, checado de novo
+    // dentro da própria página).
+    { href: '/campanhas', label: 'Campanhas', icone: 'campanhas' },
+];
+
+// Dispositivos/Operações mobile — gestão operacional (doc §8/§9),
+// restrita a quem opera o dia a dia da sincronização mobile:
+// admin/gerencia/supervisor (mesmo corte de campanhas.routes.js).
+const PAPEIS_GESTAO = ['admin', 'gerencia', 'supervisor'];
+const LINKS_GESTAO = [
+    { href: '/dispositivos', label: 'Dispositivos', icone: 'dispositivos' },
+    { href: '/operacoes-mobile', label: 'Operações do app', icone: 'conflitos' },
 ];
 
 // Departamentos/Usuários/Monitoramento são configuração de sistema —
@@ -101,7 +134,7 @@ export default function Nav() {
 
     if (!usuario) return null;
 
-    const links = usuario.papel === 'admin' ? [...LINKS_BASE, ...LINKS_ADMIN] : LINKS_BASE;
+
 
     function isAtivo(href) {
         return pathname === href || pathname.startsWith(`${href}/`);
@@ -138,6 +171,21 @@ export default function Nav() {
                             </Link>
                         );
                     })}
+
+                    {PAPEIS_GESTAO.includes(usuario.papel) && (
+                        <>
+                            <span className="sidebar-section-label">Gestão</span>
+                            {LINKS_GESTAO.map((link) => {
+                                const IconeLink = Icone[link.icone];
+                                return (
+                                    <Link key={link.href} href={link.href} className={`sidebar-link${isAtivo(link.href) ? ' active' : ''}`}>
+                                        <IconeLink />
+                                        {link.label}
+                                    </Link>
+                                );
+                            })}
+                        </>
+                    )}
 
                     {usuario.papel === 'admin' && (
                         <>

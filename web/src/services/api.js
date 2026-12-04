@@ -190,6 +190,10 @@ export const api = {
 
     // usuarios (admin) — terminal obrigatório, departamentoIds (N-N)
     listarUsuarios: () => requisitar('/usuarios'),
+    // Versão enxuta, aberta a admin/gerencia/supervisor (Fase 3 — ver
+    // usuarios.controller.js#listarEquipe), usada pra montar a equipe
+    // de uma campanha de inventário.
+    listarEquipe: () => requisitar('/usuarios/equipe'),
     criarUsuario: (dados) => requisitar('/usuarios', { method: 'POST', body: JSON.stringify(dados) }),
     atualizarUsuario: (id, dados) =>
         requisitar(`/usuarios/${id}`, { method: 'PUT', body: JSON.stringify(dados) }),
@@ -205,4 +209,25 @@ export const api = {
     },
     resumoLogs: () => requisitar('/logs/resumo'),
     registrarLog,
+
+    // Campanhas de inventário (Fase 3 — ver docs/construcao_app_mobile.md
+    // §10/§11 e campanhas.controller.js no backend).
+    listarCampanhas: () => requisitar('/campanhas'),
+    buscarCampanha: (id) => requisitar(`/campanhas/${id}`),
+    criarCampanha: (dados) => requisitar('/campanhas', { method: 'POST', body: JSON.stringify(dados) }),
+    fecharCampanha: (id) => requisitar(`/campanhas/${id}/fechar`, { method: 'POST' }),
+    reabrirItemCampanha: (campanhaId, itemId) =>
+        requisitar(`/campanhas/${campanhaId}/itens/${itemId}/reabrir`, { method: 'POST' }),
+
+    // Dispositivos (Fase 3, doc §8 — revogação).
+    listarDispositivos: () => requisitar('/dispositivos'),
+    revogarDispositivo: (id) => requisitar(`/dispositivos/${id}/revogar`, { method: 'POST' }),
+
+    // Auditoria de operações mobile (Fase 3 — cobre o critério de
+    // aceite "o web consegue consultar pendências, conflitos e
+    // auditoria de cada operação", ver operacoesMobile.controller.js).
+    listarOperacoesMobile: (filtros = {}) => {
+        const params = new URLSearchParams(filtros).toString();
+        return requisitar(`/mobile-operacoes${params ? `?${params}` : ''}`);
+    },
 };

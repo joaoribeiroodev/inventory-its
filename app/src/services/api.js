@@ -11,7 +11,16 @@
 // eles já estavam quebradas antes desta Fase 1 (ver histórico/log de
 // erro em produção), não é uma funcionalidade que está sendo tirada
 // agora.
-import { getServerUrl, getToken } from '../database/queries';
+import Constants from 'expo-constants';
+import { getServerUrl, getToken, getOrCreateDeviceId } from '../database/queries';
+
+// Fase 3 (doc §8): "detectar versão mínima e bloquear versões
+// incompatíveis" + "permitir revogação de dispositivo no web" — os
+// dois dependem do app mandar esses dois cabeçalhos em toda chamada
+// autenticada (ver backend/src/middlewares/mobileContrato.js). A
+// versão vem do app.json (campo "version"), nunca hardcoded aqui, pra
+// nunca ficar desatualizada em relação ao build real.
+const VERSAO_APP = Constants.expoConfig?.version ?? '0.0.0';
 
 // Reporta uma falha ao log central do sistema (ver tela de
 // Monitoramento no painel web, admin). Fire-and-forget e silencioso:
@@ -48,6 +57,7 @@ async function reportarFalha(caminho, mensagem, status) {
 async function requisitar(caminho, opcoes = {}) {
     const baseUrl = await getServerUrl();
     const token = await getToken();
+    const deviceId = await getOrCreateDeviceId();
 
     let resposta;
     try {
@@ -56,6 +66,8 @@ async function requisitar(caminho, opcoes = {}) {
             headers: {
                 'Content-Type': 'application/json',
                 'X-Origem-Cliente': 'app',
+                'X-App-Version': VERSAO_APP,
+                'X-Dispositivo-Id': deviceId,
                 ...(token ? { Authorization: `Bearer ${token}` } : {}),
                 ...opcoes.headers,
             },
@@ -78,6 +90,11 @@ async function requisitar(caminho, opcoes = {}) {
         }
         const erro = new Error(mensagem);
         erro.status = resposta.status;
+        // Fase 3: 426 = versão desatualizada, 403 com dispositivo
+        // revogado — ambos pedem uma ação clara (atualizar/logar de
+        // novo), não um "tente de novo" genérico. A tela que chama
+        // decide o que fazer com isso; aqui só sinalizamos o motivo.
+        if (resposta.status === 426) erro.versaoDesatualizada = true;
         throw erro;
     }
 
@@ -93,6 +110,7 @@ async function requisitar(caminho, opcoes = {}) {
 async function enviarFotoMultipart(itemId, { uri, nome, tipoMime }, tipoFoto) {
     const baseUrl = await getServerUrl();
     const token = await getToken();
+    const deviceId = await getOrCreateDeviceId();
 
     const formData = new FormData();
     formData.append('tipo', tipoFoto);
@@ -104,6 +122,8 @@ async function enviarFotoMultipart(itemId, { uri, nome, tipoMime }, tipoFoto) {
             method: 'POST',
             headers: {
                 'X-Origem-Cliente': 'app',
+                'X-App-Version': VERSAO_APP,
+                'X-Dispositivo-Id': deviceId,
                 ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: formData,
@@ -193,4 +213,8 @@ export const api = {
     enviarFoto: (itemId, arquivo, tipoFoto) => enviarFotoMultipart(itemId, arquivo, tipoFoto),
 
     buscarItemCompleto: (id) => requisitar(`/itens/${id}`),
+
+    // Fase 3 (doc §4.1/§10): campanha(s) aberta(s) em que o usuário
+    // logado está na equipe, com progresso e fila de pendentes.
+    minhaCampanhaAtual: () => requisitar('/mobile/campanha-atual'),
 };

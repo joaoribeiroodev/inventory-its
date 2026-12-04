@@ -273,7 +273,7 @@ const RESULTADOS_CONFERENCIA_VALIDOS = ['encontrado', 'divergente', 'ausente', '
 // servidor (ver syncService.js no app).
 async function aplicarConferencia({ usuario, dispositivo, operacao }) {
     const { operationId, itemId, payload = {} } = operacao;
-    const { resultado, situacaoObservada, localizacaoObservada, observacao, fotoIds } = payload;
+    const { resultado, situacaoObservada, localizacaoObservada, observacao, fotoIds, campanhaId } = payload;
 
     if (!RESULTADOS_CONFERENCIA_VALIDOS.includes(resultado)) {
         return { operationId, status: 'rejected', motivo: 'resultado de conferência inválido' };
@@ -301,6 +301,39 @@ async function aplicarConferencia({ usuario, dispositivo, operacao }) {
     }
     if (!podeOperarDepartamento(usuario, item.departamentoId)) {
         return { operationId, status: 'rejected', motivo: 'sem acesso ao departamento do item' };
+    }
+
+    // Fase 3 (doc §10): conferência feita dentro de uma campanha de
+    // inventário — opcional (uma conferência avulsa, fora de
+    // campanha, continua válida como na Fase 2).
+    let campanhaIdValido = null;
+    if (campanhaId !== undefined && campanhaId !== null) {
+        try {
+            campanhaIdValido = parseId(campanhaId, 'campanhaId');
+        } catch {
+            return { operationId, status: 'rejected', motivo: 'campanhaId inválido' };
+        }
+        const campanha = await prisma.campanha.findUnique({ where: { id: campanhaIdValido } });
+        if (!campanha) {
+            return { operationId, status: 'rejected', motivo: 'campanha não encontrada' };
+        }
+        if (campanha.status !== 'aberta') {
+            return { operationId, status: 'rejected', motivo: 'campanha já foi fechada' };
+        }
+        if (!temVisaoGlobal(usuario)) {
+            const naEquipe = await prisma.campanhaEquipe.findUnique({
+                where: { campanhaId_usuarioId: { campanhaId: campanhaIdValido, usuarioId: BigInt(usuario.id) } },
+            });
+            if (!naEquipe) {
+                return { operationId, status: 'rejected', motivo: 'você não faz parte da equipe desta campanha' };
+            }
+        }
+        const itemNaCampanha = await prisma.campanhaItem.findUnique({
+            where: { campanhaId_itemId: { campanhaId: campanhaIdValido, itemId: item.id } },
+        });
+        if (!itemNaCampanha) {
+            return { operationId, status: 'rejected', motivo: 'este item não está atribuído a esta campanha' };
+        }
     }
 
     let fotoIdsValidos;
@@ -348,6 +381,17 @@ async function aplicarConferencia({ usuario, dispositivo, operacao }) {
             where: { id: { in: fotoIdsValidos } },
             data: { conferenciaId: criada.id },
         });
+        if (campanhaIdValido) {
+            // Mapeamento de ResultadoConferencia -> StatusCampanhaItem —
+            // ver comentário do enum em schema.prisma ("nao_acessivel"
+            // vira "divergente": precisa de revisão antes de fechar).
+            const statusCampanhaItem =
+                resultado === 'encontrado' ? 'conferido' : resultado === 'ausente' ? 'ausente' : 'divergente';
+            await tx.campanhaItem.updateMany({
+                where: { campanhaId: campanhaIdValido, itemId: item.id },
+                data: { status: statusCampanhaItem, conferenciaId: criada.id },
+            });
+        }
         return criada;
     });
 
@@ -487,4 +531,57 @@ const operations = asyncHandler(async (req, res) => {
     res.json({ resultados });
 });
 
-module.exports = { bootstrap, sync, operations };
+
+// GET /api/v1/mobile/campanha-atual — ver docs/construcao_app_mobile.md
+// §4.1/§10. Devolve a(s) campanha(s) abertas em que o usuário logado
+// está na equipe, com os itens atribuídos e o progresso nos 4 baldes
+// que a tela "Início" mostra (120 atribuídos / 84 conferidos / 7
+// divergentes / 3 ausentes / 26 pendentes). Na prática o app só
+// precisa de uma campanha por vez pra mostrar na Início — se o
+// usuário estiver em mais de uma campanha aberta, devolvemos todas e
+// o app decide (hoje: mostra a mais recente).
+const campanhaAtual = asyncHandler(async (req, res) => {
+    const campanhas = await prisma.campanha.findMany({
+        where: {
+            status: 'aberta',
+            equipe: { some: { usuarioId: BigInt(req.usuario.id) } },
+        },
+        orderBy: { criadoEm: 'desc' },
+        include: {
+            departamento: { select: { id: true, nome: true } },
+            itens: {
+                include: { item: { select: { id: true, descricao: true, localizacaoFisica: true } } },
+            },
+        },
+    });
+
+    const resposta = campanhas.map((c) => {
+        const porStatus = { pendente: 0, conferido: 0, divergente: 0, ausente: 0 };
+        for (const ci of c.itens) porStatus[ci.status]++;
+
+        return {
+            id: c.id.toString(),
+            titulo: c.titulo,
+            departamento: { id: c.departamento.id.toString(), nome: c.departamento.nome },
+            periodoInicio: c.periodoInicio,
+            periodoFim: c.periodoFim,
+            exigeFoto: c.exigeFoto,
+            totalItens: c.itens.length,
+            progresso: porStatus,
+            // Só os pendentes vão pra lista — é isso que o app usa pra
+            // montar a fila de itens a conferir nesta campanha (ver
+            // §4.4). Itens já resolvidos aparecem só nos números acima.
+            itensPendentes: c.itens
+                .filter((ci) => ci.status === 'pendente')
+                .map((ci) => ({
+                    itemId: ci.item.id.toString(),
+                    descricao: ci.item.descricao,
+                    localizacaoFisica: ci.item.localizacaoFisica,
+                })),
+        };
+    });
+
+    res.json({ campanhas: resposta });
+});
+
+module.exports = { bootstrap, sync, operations, campanhaAtual, VERSAO_MINIMA_APP };
