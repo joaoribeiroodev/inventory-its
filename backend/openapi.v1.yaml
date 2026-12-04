@@ -115,11 +115,17 @@ paths:
         aplica duas vezes, o servidor reconhece pelo operationId e
         devolve o resultado já calculado.
 
-        Nesta Fase 1, só o tipo MOVIMENTACAO é aplicado de fato.
-        CONFERENCIA (com foto), CRIAR_ITEM e EDITAR_ITEM offline fazem
-        parte do contrato mas ainda são rejeitados explicitamente
-        ("tipo ainda não suportado nesta versão da API") até a Fase 2 —
-        ver docs/construcao_app_mobile.md, Ordem de implementação.
+        Fase 2: MOVIMENTACAO e CONFERENCIA são aplicados de fato.
+        CRIAR_ITEM e EDITAR_ITEM offline ainda fazem parte do contrato
+        mas são rejeitados explicitamente ("tipo ainda não suportado
+        nesta versão da API") até a Fase 3 — ver
+        docs/construcao_app_mobile.md, Ordem de implementação.
+
+        CONFERENCIA não usa baseVersion (é um fato observado, não uma
+        edição cadastral — ver §6.4) e exige que as fotos de
+        confirmação já tenham sido enviadas ANTES desta chamada, via
+        POST /itens/{id}/fotos (tipo=confirmacao) — o payload só
+        carrega os fotoId(s) resultantes, nunca a imagem em si.
       requestBody:
         required: true
         content:
@@ -408,15 +414,41 @@ components:
         tipo:
           type: string
           enum: [MOVIMENTACAO, CONFERENCIA, CRIAR_ITEM, EDITAR_ITEM, FOTO]
-          description: Só MOVIMENTACAO é aplicado nesta Fase 1 — ver descrição do endpoint.
+          description: MOVIMENTACAO e CONFERENCIA são aplicados (Fase 2) — ver descrição do endpoint.
         itemId:
           type: string
-          description: Obrigatório pra MOVIMENTACAO
+          description: Obrigatório pra MOVIMENTACAO e CONFERENCIA
         baseVersion:
           type: integer
-          description: Item.versao que o app viu por último — obrigatório pra MOVIMENTACAO (ver conflito otimista)
+          nullable: true
+          description: Item.versao que o app viu por último — obrigatório pra MOVIMENTACAO (ver conflito otimista); não usado (null) em CONFERENCIA
         payload:
-          $ref: "#/components/schemas/PayloadMovimentacao"
+          oneOf:
+            - $ref: "#/components/schemas/PayloadMovimentacao"
+            - $ref: "#/components/schemas/PayloadConferencia"
+          description: Formato depende de "tipo" — ver PayloadMovimentacao ou PayloadConferencia
+
+    PayloadConferencia:
+      type: object
+      required: [resultado, fotoIds]
+      properties:
+        resultado:
+          type: string
+          enum: [encontrado, divergente, ausente, nao_acessivel]
+        situacaoObservada: { type: string, enum: [bom, ruim] }
+        localizacaoObservada: { type: string }
+        observacao: { type: string }
+        fotoIds:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: >
+            IDs de fotos já enviadas por POST /itens/{id}/fotos
+            (tipo=confirmacao), pertencentes a este item e a este
+            usuário, e ainda não vinculadas a outra conferência.
+            Obrigatório e não pode ser vazio — ver critério de aceite
+            "uma conferência sem foto atual nunca é marcada como
+            concluída".
 
     ResultadoOperacao:
       type: object

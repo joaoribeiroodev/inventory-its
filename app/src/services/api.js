@@ -84,6 +84,45 @@ async function requisitar(caminho, opcoes = {}) {
     return dados;
 }
 
+// Upload multipart de uma foto (ver docs/construcao_app_mobile.md §7)
+// — rota própria porque precisa de FormData, não JSON: o
+// Content-Type (com boundary) é montado pelo próprio runtime do React
+// Native a partir do FormData, então NUNCA setamos Content-Type na
+// mão aqui (setar manualmente quebra o multipart, porque entraria sem
+// o boundary correto).
+async function enviarFotoMultipart(itemId, { uri, nome, tipoMime }, tipoFoto) {
+    const baseUrl = await getServerUrl();
+    const token = await getToken();
+
+    const formData = new FormData();
+    formData.append('tipo', tipoFoto);
+    formData.append('foto', { uri, name: nome ?? 'foto.jpg', type: tipoMime ?? 'image/jpeg' });
+
+    let resposta;
+    try {
+        resposta = await fetch(`${baseUrl}/api/v1/itens/${itemId}/fotos`, {
+            method: 'POST',
+            headers: {
+                'X-Origem-Cliente': 'app',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: formData,
+        });
+    } catch {
+        const erro = new Error('Não foi possível enviar a foto — sem conexão com o servidor.');
+        erro.semConexao = true;
+        throw erro;
+    }
+
+    const dados = await resposta.json().catch(() => null);
+    if (!resposta.ok) {
+        const erro = new Error(dados?.erro || `Erro ${resposta.status} ao enviar foto`);
+        erro.status = resposta.status;
+        throw erro;
+    }
+    return dados;
+}
+
 // Health-check com timeout curto — usado pelo botão "Testar e
 // reconectar" (lança erro se falhar) e pelo monitor de
 // conectividade em segundo plano (usa a variante que não lança,
@@ -149,4 +188,9 @@ export const api = {
     // passar pela fila; ver POST /itens/:id/movimentar no backend).
     movimentarItem: (id, dados) =>
         requisitar(`/itens/${id}/movimentar`, { method: 'POST', body: JSON.stringify(dados) }),
+
+    // tipoFoto: "cadastro" ou "confirmacao" (ver model Foto no backend).
+    enviarFoto: (itemId, arquivo, tipoFoto) => enviarFotoMultipart(itemId, arquivo, tipoFoto),
+
+    buscarItemCompleto: (id) => requisitar(`/itens/${id}`),
 };

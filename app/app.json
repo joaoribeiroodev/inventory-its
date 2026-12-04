@@ -26,7 +26,13 @@
       }
     },
     "plugins": [
-      "expo-font"
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "O app precisa da câmera para fotografar o item durante a conferência."
+        }
+      ]
     ]
   }
 }

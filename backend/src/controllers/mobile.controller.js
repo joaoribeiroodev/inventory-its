@@ -254,6 +254,119 @@ async function aplicarMovimentacao({ usuario, dispositivo, operacao }) {
     return { operationId, status: 'applied', serverVersion: itemAtualizado.versao };
 }
 
+const RESULTADOS_CONFERENCIA_VALIDOS = ['encontrado', 'divergente', 'ausente', 'nao_acessivel'];
+
+// Aplica uma operação CONFERENCIA — Fase 2 (ver
+// docs/construcao_app_mobile.md §4.4/§7). Diferente de MOVIMENTACAO,
+// isso NÃO checa baseVersion: conferência é um fato observado pelo
+// operador, continua válida mesmo que o cadastro tenha mudado nesse
+// meio tempo (ver §6.4, "para conferência, a operação pode continuar
+// válida mesmo que o cadastro tenha mudado") — e também não altera o
+// cadastro do item por si só (isso é uma MOVIMENTACAO separada, se o
+// operador decidir agir sobre o que viu).
+//
+// Pré-requisito: a(s) foto(s) de confirmação já foram enviadas por
+// POST /itens/:id/fotos ANTES desta operação chegar (ver §7: "usar
+// upload autenticado e resumível" — o envelope de operações é só
+// JSON, a foto em si nunca viaja aqui) — o app mobile só manda essa
+// operação depois que todas as fotos locais tiverem um fotoId do
+// servidor (ver syncService.js no app).
+async function aplicarConferencia({ usuario, dispositivo, operacao }) {
+    const { operationId, itemId, payload = {} } = operacao;
+    const { resultado, situacaoObservada, localizacaoObservada, observacao, fotoIds } = payload;
+
+    if (!RESULTADOS_CONFERENCIA_VALIDOS.includes(resultado)) {
+        return { operationId, status: 'rejected', motivo: 'resultado de conferência inválido' };
+    }
+    if (situacaoObservada && !SITUACOES_VALIDAS.includes(situacaoObservada)) {
+        return { operationId, status: 'rejected', motivo: 'situação observada inválida' };
+    }
+    if (!Array.isArray(fotoIds) || fotoIds.length === 0) {
+        // Ver §4.4: "foto obrigatória do item presente" / critério de
+        // aceite: "uma conferência sem foto atual nunca é marcada como
+        // concluída".
+        return { operationId, status: 'rejected', motivo: 'conferência exige ao menos uma foto de confirmação' };
+    }
+
+    let itemIdValido;
+    try {
+        itemIdValido = parseId(itemId, 'itemId');
+    } catch {
+        return { operationId, status: 'rejected', motivo: 'itemId inválido' };
+    }
+
+    const item = await prisma.item.findUnique({ where: { id: itemIdValido } });
+    if (!item) {
+        return { operationId, status: 'rejected', motivo: 'item não encontrado' };
+    }
+    if (!podeOperarDepartamento(usuario, item.departamentoId)) {
+        return { operationId, status: 'rejected', motivo: 'sem acesso ao departamento do item' };
+    }
+
+    let fotoIdsValidos;
+    try {
+        fotoIdsValidos = fotoIds.map((id) => parseId(id, 'fotoId'));
+    } catch {
+        return { operationId, status: 'rejected', motivo: 'fotoIds inválidos' };
+    }
+
+    const fotos = await prisma.foto.findMany({ where: { id: { in: fotoIdsValidos } } });
+    if (fotos.length !== fotoIdsValidos.length) {
+        return { operationId, status: 'rejected', motivo: 'uma ou mais fotos informadas não existem' };
+    }
+    const fotoInvalida = fotos.find(
+        (f) =>
+            f.itemId !== item.id ||
+            f.tipo !== 'confirmacao' ||
+            f.usuarioId?.toString() !== String(usuario.id) ||
+            f.conferenciaId !== null
+    );
+    if (fotoInvalida) {
+        // Cobre em um único resultado: foto de outro item, foto de
+        // cadastro (não confirmação), foto enviada por outro usuário/
+        // dispositivo, e foto já vinculada a outra conferência (não
+        // pode ser reaproveitada — cada conferência tem sua própria
+        // evidência).
+        return { operationId, status: 'rejected', motivo: 'uma ou mais fotos não podem ser usadas nesta conferência' };
+    }
+
+    const conferencia = await prisma.$transaction(async (tx) => {
+        const criada = await tx.conferencia.create({
+            data: {
+                uuidOperacao: operationId,
+                itemId: item.id,
+                usuarioId: BigInt(usuario.id),
+                dispositivoId: dispositivo.id,
+                resultado,
+                situacaoObservada: situacaoObservada ?? null,
+                localizacaoObservada: localizacaoObservada?.trim() || null,
+                observacao: observacao ?? null,
+                timestampEvento: new Date(),
+            },
+        });
+        await tx.foto.updateMany({
+            where: { id: { in: fotoIdsValidos } },
+            data: { conferenciaId: criada.id },
+        });
+        return criada;
+    });
+
+    registrarEvento({
+        nivel: resultado === 'encontrado' ? 'sucesso' : 'aviso',
+        origem: 'app',
+        acao: 'conferencia_item',
+        mensagem: `${usuario.nome} conferiu o item "${item.descricao}" (resultado: ${resultado})`,
+        usuarioId: usuario.id,
+        usuarioNome: usuario.nome,
+        rota: 'POST /api/v1/mobile/operations (CONFERENCIA)',
+    });
+
+    // serverVersion aqui é só informativo (o item em si não muda) —
+    // mantido no retorno pra consistência de formato com os outros
+    // tipos de operação.
+    return { operationId, status: 'applied', serverVersion: item.versao, conferenciaId: conferencia.id.toString() };
+}
+
 // POST /api/v1/mobile/operations — ver docs/construcao_app_mobile.md
 // §6.3. Envelope genérico (operationId/tipo/baseVersion) com
 // idempotência garantida pela tabela operacoes_mobile (operation_id é
@@ -324,12 +437,14 @@ const operations = asyncHandler(async (req, res) => {
             let resultado;
             if (tipo === 'MOVIMENTACAO') {
                 resultado = await aplicarMovimentacao({ usuario: req.usuario, dispositivo, operacao });
+            } else if (tipo === 'CONFERENCIA') {
+                resultado = await aplicarConferencia({ usuario: req.usuario, dispositivo, operacao });
             } else {
-                // CONFERENCIA/CRIAR_ITEM/EDITAR_ITEM/FOTO: contrato já
-                // aceita o envelope, mas a aplicação desses tipos é
-                // Fase 2/3 (ver docs/construcao_app_mobile.md, Ordem de
-                // implementação) — rejeitamos de forma explícita em vez
-                // de fingir que foi aplicado.
+                // CRIAR_ITEM/EDITAR_ITEM/FOTO: contrato já aceita o
+                // envelope, mas a aplicação desses tipos é Fase 3 (ver
+                // docs/construcao_app_mobile.md, Ordem de implementação)
+                // — rejeitamos de forma explícita em vez de fingir que
+                // foi aplicado.
                 resultado = { operationId, status: 'rejected', motivo: `tipo "${tipo}" ainda não suportado nesta versão da API` };
             }
 

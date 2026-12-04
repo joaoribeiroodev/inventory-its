@@ -4,13 +4,17 @@
 // Fase 1 da reformulação do app mobile (ver
 // docs/construcao_app_mobile.md): reescrito pro schema novo
 // (departamentos/itens/operacoes/fotos_pendentes/sync_state — ver
-// db.js). Guardar o token em armazenamento seguro do sistema (em vez
-// da tabela "config" simples) é item da Fase 2 (§8/Fase 2 item 6 do
-// doc) — não mexido aqui de propósito, pra não misturar duas
-// reformulações numa mudança só.
+// db.js).
+//
+// Fase 2 (§8): o token deixou de ficar na tabela "config" simples e
+// passou pro armazenamento seguro do sistema (expo-secure-store) —
+// Keychain no iOS, Keystore no Android.
 import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
 import { getDb } from './db';
+
+const CHAVE_TOKEN_SEGURO = 'auth_token';
 
 // ---------- config (chave/valor) ----------
 
@@ -36,7 +40,7 @@ export async function getServerUrl() {
 }
 
 export async function getToken() {
-    return getConfig('auth_token');
+    return SecureStore.getItemAsync(CHAVE_TOKEN_SEGURO);
 }
 
 export async function getUsuarioAtual() {
@@ -54,16 +58,27 @@ export async function getUsuarioAtual() {
 }
 
 export async function salvarSessao({ token, usuario }) {
-    await setConfig('auth_token', token);
+    await SecureStore.setItemAsync(CHAVE_TOKEN_SEGURO, token);
+    await setConfig('usuario_id', String(usuario.id));
     await setConfig('usuario_nome', usuario.nome);
     await setConfig('usuario_papel', usuario.papel);
     await setConfig('usuario_departamentos', JSON.stringify(usuario.departamentos ?? []));
 }
 
+// Logout "isola a fila" (ver docs/construcao_app_mobile.md §8: "logout
+// deve impedir que outro usuário envie a fila anterior") — quem chama
+// isso já deve ter confirmado com o operador que operações pendentes
+// serão perdidas (ver ConfiguracoesScreen.js), porque descarta a fila
+// local inteira e os arquivos de foto ainda não enviados. Sem isso,
+// uma pessoa poderia fazer logout com movimentações/conferências na
+// fila e, ao logar outra pessoa no mesmo aparelho, a sincronização
+// seguinte enviaria essas operações em nome de quem nunca as fez.
 export async function limparSessao() {
+    await SecureStore.deleteItemAsync(CHAVE_TOKEN_SEGURO);
     const db = await getDb();
+    await db.execAsync('DELETE FROM operacoes; DELETE FROM fotos_pendentes; DELETE FROM sync_state;');
     await db.runAsync(
-        "DELETE FROM config WHERE chave IN ('auth_token', 'usuario_nome', 'usuario_papel', 'usuario_departamentos')"
+        "DELETE FROM config WHERE chave IN ('usuario_id', 'usuario_nome', 'usuario_papel', 'usuario_departamentos')"
     );
 }
 
@@ -242,6 +257,19 @@ export async function aplicarMovimentacaoNoCacheLocal(itemId, { departamentoNovo
     );
 }
 
+// Reflete no cache local uma edição cadastral feita online (ver
+// ItemDetalheScreen.js#salvarEdicao — PUT /itens/:id exige conexão,
+// então isso só roda depois de a chamada à API já ter tido sucesso).
+export async function aplicarEdicaoNoCacheLocal(itemId, { descricao, categoria, observacoes }) {
+    const db = await getDb();
+    await db.runAsync('UPDATE itens SET descricao = ?, categoria = ?, observacoes = ? WHERE id = ?', [
+        descricao,
+        categoria ?? null,
+        observacoes ?? null,
+        String(itemId),
+    ]);
+}
+
 // ---------- fila de operações offline (ver docs/construcao_app_mobile.md §5.2) ----------
 
 export async function enfileirarOperacao({ operationId, tipo, itemId, clientItemId, payload, baseVersion }) {
@@ -286,7 +314,87 @@ export async function atualizarEstadoOperacao(operationId, { estado, ultimoErro 
     );
 }
 
+// Selo de status do item (ver docs/construcao_app_mobile.md §4.3:
+// "Sincronizado", "Alteração pendente" ou "Conflito") — olha só a fila
+// local, não faz round-trip com o servidor.
+export async function statusFilaDoItem(itemId) {
+    const db = await getDb();
+    const linha = await db.getFirstAsync(
+        `SELECT
+            SUM(CASE WHEN estado = 'CONFLITO' THEN 1 ELSE 0 END) as conflitos,
+            SUM(CASE WHEN estado IN ('PENDENTE', 'ENVIANDO', 'REJEITADO') THEN 1 ELSE 0 END) as pendentes
+         FROM operacoes WHERE item_id = ?`,
+        [String(itemId)]
+    );
+    if (linha?.conflitos > 0) return 'conflito';
+    if (linha?.pendentes > 0) return 'pendente';
+    return 'sincronizado';
+}
+
 export async function removerOperacao(operationId) {
     const db = await getDb();
     await db.runAsync('DELETE FROM operacoes WHERE operation_id = ?', [operationId]);
+}
+
+// Fila de Sincronização (ver docs/construcao_app_mobile.md §4.5):
+// "tentar novamente" só muda o estado de volta pra PENDENTE — quem
+// chama ainda precisa disparar a sincronização de verdade.
+export async function reenviarOperacao(operationId) {
+    const db = await getDb();
+    await db.runAsync("UPDATE operacoes SET estado = 'PENDENTE', ultimo_erro = NULL WHERE operation_id = ?", [operationId]);
+}
+
+// Usado na resolução de conflito "reenviar com base no valor atual"
+// (ver §6.4) — depois que o cache local já foi atualizado com a
+// versão do servidor (ver syncService.js), a operação é reenviada com
+// esse novo baseVersion em vez do antigo, que causou o conflito.
+export async function atualizarBaseVersionOperacao(operationId, novoBaseVersion) {
+    const db = await getDb();
+    await db.runAsync("UPDATE operacoes SET base_version = ?, estado = 'PENDENTE', ultimo_erro = NULL WHERE operation_id = ?", [
+        novoBaseVersion,
+        operationId,
+    ]);
+}
+
+// ---------- fotos pendentes (ver docs/construcao_app_mobile.md §7) ----------
+
+export async function inserirFotoPendente({ operationId, itemId, localUri, hash, tamanho }) {
+    const db = await getDb();
+    const id = Crypto.randomUUID();
+    await db.runAsync(
+        `INSERT INTO fotos_pendentes (id, operation_id, item_id, local_uri, hash, tamanho, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'PENDENTE')`,
+        [id, operationId, String(itemId), localUri, hash ?? null, tamanho ?? null]
+    );
+    return id;
+}
+
+export async function listarFotosPendentesPorOperacao(operationId) {
+    const db = await getDb();
+    return db.getAllAsync('SELECT * FROM fotos_pendentes WHERE operation_id = ?', [operationId]);
+}
+
+// Fotos ainda sem fotoId do servidor — candidatas a upload na próxima
+// sincronização (ver syncService.js#enviarFotosPendentes).
+export async function listarFotosPendentesNaoEnviadas() {
+    const db = await getDb();
+    return db.getAllAsync("SELECT * FROM fotos_pendentes WHERE status != 'ENVIADO'");
+}
+
+export async function marcarFotoEnviada(id, fotoServidorId) {
+    const db = await getDb();
+    await db.runAsync(
+        "UPDATE fotos_pendentes SET status = 'ENVIADO', foto_servidor_id = ?, ultimo_erro = NULL WHERE id = ?",
+        [String(fotoServidorId), id]
+    );
+}
+
+export async function marcarFotoComErro(id, mensagemErro) {
+    const db = await getDb();
+    await db.runAsync("UPDATE fotos_pendentes SET status = 'ERRO', ultimo_erro = ? WHERE id = ?", [mensagemErro, id]);
+}
+
+export async function removerFotosPendentesDaOperacao(operationId) {
+    const db = await getDb();
+    await db.runAsync('DELETE FROM fotos_pendentes WHERE operation_id = ?', [operationId]);
 }

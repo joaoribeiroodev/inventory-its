@@ -93,14 +93,25 @@ export async function getDb() {
 
         CREATE INDEX IF NOT EXISTS idx_operacoes_estado ON operacoes (estado);
 
+        -- "status": PENDENTE (capturada, aguardando upload) | ENVIANDO |
+        -- ENVIADO (já tem foto_servidor_id) | ERRO. Uma operação (ex:
+        -- CONFERENCIA) só é enviada pro servidor depois que TODAS as suas
+        -- fotos estiverem ENVIADO (ver syncService.js#enviarOperacoesPendentes)
+        -- — a foto em si nunca viaja dentro do envelope da operação (ver
+        -- docs/construcao_app_mobile.md §7), só a referência ao fotoId.
         CREATE TABLE IF NOT EXISTS fotos_pendentes (
             id TEXT PRIMARY KEY NOT NULL,
             operation_id TEXT NOT NULL,
+            item_id TEXT NOT NULL,
             local_uri TEXT NOT NULL,
             hash TEXT,
             tamanho INTEGER,
-            status TEXT NOT NULL DEFAULT 'PENDENTE'
+            status TEXT NOT NULL DEFAULT 'PENDENTE',
+            foto_servidor_id TEXT,
+            ultimo_erro TEXT
         );
+
+        CREATE INDEX IF NOT EXISTS idx_fotos_pendentes_operation_id ON fotos_pendentes (operation_id);
 
         -- Uma linha só (chave fixa "principal") guardando o cursor
         -- opaco do último pull incremental bem-sucedido — ver

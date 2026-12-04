@@ -10,10 +10,14 @@
 // operador) — esse bug também é corrigido aqui. A movimentação
 // offline agora viaja como uma operação com baseVersion (ver §5.2/
 // §6.4), não mais um evento solto sem controle de conflito.
-// Comparação de foto de cadastro x foto atual e conferência com
-// evidência fotográfica (§4.4) são Fase 2.
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+// Fase 2 (ver docs/construcao_app_mobile.md §4.3/§4.4): galeria de
+// fotos (cadastro + confirmação, buscada sob demanda online — mesma
+// lógica do histórico completo, nunca cacheada) e o selo de status
+// Sincronizado/Alteração pendente/Conflito, calculado a partir da
+// fila local. O botão "Conferir" abre a tela de conferência própria.
+import React, { useCallback, useState } from 'react';
+import { View, Text, Image, StyleSheet, ActivityIndicator, ScrollView, Modal, TouchableOpacity } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { Picker } from '@react-native-picker/picker';
 import * as Crypto from 'expo-crypto';
 import {
@@ -22,6 +26,7 @@ import {
     enfileirarOperacao,
     aplicarMovimentacaoNoCacheLocal,
     aplicarEdicaoNoCacheLocal,
+    statusFilaDoItem,
 } from '../database/queries';
 import { useConnectivity } from '../contexts/ConnectivityContext';
 import { useToast } from '../contexts/ToastContext';
@@ -54,17 +59,46 @@ export default function ItemDetalheScreen({ route, navigation }) {
     const [observacoesEdit, setObservacoesEdit] = useState('');
     const [salvandoEdicao, setSalvandoEdicao] = useState(false);
 
-    useEffect(() => {
-        (async () => {
-            const itemAtual = await buscarItemPorId(itemId);
-            const departamentosLocais = await listarDepartamentosLocais();
-            setItem(itemAtual ?? null);
-            setDepartamentos(departamentosLocais);
-            setSituacaoSelecionada(itemAtual?.situacao_atual);
-            setDepartamentoSelecionado(itemAtual?.departamento_id ?? null);
-            setCarregando(false);
-        })();
-    }, [itemId]);
+    const [statusFila, setStatusFila] = useState('sincronizado');
+    const [fotos, setFotos] = useState([]);
+    const [carregandoFotos, setCarregandoFotos] = useState(false);
+    const [fotoAmpliada, setFotoAmpliada] = useState(null);
+
+    useFocusEffect(
+        useCallback(() => {
+            let ativo = true;
+            (async () => {
+                const itemAtual = await buscarItemPorId(itemId);
+                const departamentosLocais = await listarDepartamentosLocais();
+                const status = await statusFilaDoItem(itemId);
+                if (!ativo) return;
+                setItem(itemAtual ?? null);
+                setDepartamentos(departamentosLocais);
+                setSituacaoSelecionada(itemAtual?.situacao_atual);
+                setDepartamentoSelecionado(itemAtual?.departamento_id ?? null);
+                setStatusFila(status);
+                setCarregando(false);
+            })();
+
+            // Fotos (cadastro + confirmação) nunca ficam no cache local —
+            // só fazem sentido buscadas na hora, mesma lógica já usada
+            // pro histórico completo (ver HistoricoScreen.js).
+            if (isOnline) {
+                setCarregandoFotos(true);
+                api.buscarItemCompleto(itemId)
+                    .then((completo) => {
+                        if (ativo) setFotos(completo.fotos ?? []);
+                    })
+                    .catch(() => {})
+                    .finally(() => {
+                        if (ativo) setCarregandoFotos(false);
+                    });
+            }
+
+            return () => { ativo = false; };
+            // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [itemId, isOnline])
+    );
 
     if (carregando) return <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />;
 
@@ -181,9 +215,18 @@ export default function ItemDetalheScreen({ route, navigation }) {
     }
 
     const situacaoAtual = infoSituacao(item.situacao_atual);
+    const SELO_FILA = {
+        sincronizado: { texto: 'Sincronizado', bg: colors.accentLight, cor: colors.accentDark },
+        pendente: { texto: 'Alteração pendente', bg: colors.warningBg, cor: colors.warning },
+        conflito: { texto: 'Conflito', bg: colors.dangerBg, cor: colors.danger },
+    };
+    const selo = SELO_FILA[statusFila];
 
     return (
         <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={styles.container}>
+            <View style={{ marginBottom: spacing.xs }}>
+                <Badge texto={selo.texto} bg={selo.bg} cor={selo.cor} />
+            </View>
             {editando ? (
                 <Cartao style={{ marginTop: spacing.xs }}>
                     <Campo label="Descrição" value={descricaoEdit} onChangeText={setDescricaoEdit} />
@@ -220,6 +263,43 @@ export default function ItemDetalheScreen({ route, navigation }) {
                 <Badge texto={situacaoAtual.rotulo} bg={situacaoAtual.bg} cor={situacaoAtual.cor} />
                 <Badge texto={item.departamento_nome ?? 'Sem departamento'} bg="#E7EEF5" cor={colors.primary} />
             </View>
+
+            <Text style={styles.label}>Fotos (cadastro e confirmação)</Text>
+            {!isOnline ? (
+                <Text style={styles.avisoOffline}>Catálogo de fotos só está disponível com conexão.</Text>
+            ) : carregandoFotos ? (
+                <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.sm }} />
+            ) : fotos.length === 0 ? (
+                item.foto_cadastro_url ? (
+                    <TouchableOpacity onPress={() => setFotoAmpliada(item.foto_cadastro_url)}>
+                        <Image source={{ uri: item.foto_cadastro_url }} style={styles.miniatura} />
+                    </TouchableOpacity>
+                ) : (
+                    <Text style={styles.observacoes}>Esse item ainda não tem nenhuma foto.</Text>
+                )
+            ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.sm }}>
+                    {fotos.map((foto) => (
+                        <TouchableOpacity key={foto.id} onPress={() => setFotoAmpliada(foto.url)}>
+                            <Image source={{ uri: foto.url }} style={[styles.miniatura, { marginRight: spacing.sm }]} />
+                            <Text style={styles.legendaFoto}>{foto.tipo === 'cadastro' ? 'Cadastro' : 'Confirmação'}</Text>
+                        </TouchableOpacity>
+                    ))}
+                </ScrollView>
+            )}
+
+            <Modal visible={!!fotoAmpliada} transparent animationType="fade" onRequestClose={() => setFotoAmpliada(null)}>
+                <TouchableOpacity style={styles.fundoModal} activeOpacity={1} onPress={() => setFotoAmpliada(null)}>
+                    {fotoAmpliada && <Image source={{ uri: fotoAmpliada }} style={styles.fotoAmpliada} resizeMode="contain" />}
+                </TouchableOpacity>
+            </Modal>
+
+            <Botao
+                titulo="Conferir item"
+                variante="accent"
+                onPress={() => navigation.navigate('Conferencia', { itemId: item.id, descricaoItem: item.descricao })}
+                style={{ marginBottom: spacing.md }}
+            />
 
             <Cartao>
                 <Text style={styles.label}>Departamento</Text>
@@ -280,5 +360,9 @@ const styles = StyleSheet.create({
     },
     linkEditar: { marginTop: spacing.xs, color: colors.primary, fontWeight: '600' },
     linkHistorico: { marginTop: spacing.lg, color: colors.primary, fontWeight: '600', textAlign: 'center' },
-    avisoOffline: { marginTop: spacing.lg, color: colors.textMuted, textAlign: 'center', fontSize: 12 },
+    avisoOffline: { marginVertical: spacing.sm, color: colors.textMuted, fontSize: 12 },
+    miniatura: { width: 110, height: 110, borderRadius: 8, backgroundColor: colors.border },
+    legendaFoto: { fontSize: 11, color: colors.textMuted, textAlign: 'center', marginTop: 2, width: 110 },
+    fundoModal: { flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center' },
+    fotoAmpliada: { width: '100%', height: '80%' },
 });

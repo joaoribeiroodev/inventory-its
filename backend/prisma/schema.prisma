@@ -135,6 +135,7 @@ model Usuario {
   itensCriados    Item[]               @relation("ItemCriadoPor")
   eventos         EventoMovimentacao[]
   fotos           Foto[]
+  conferencias    Conferencia[]
 
   @@map("usuarios")
 }
@@ -147,8 +148,9 @@ model Dispositivo {
   ultimaSincronizacaoEm DateTime? @map("ultima_sincronizacao_em")
   criadoEm              DateTime  @default(now()) @map("criado_em")
 
-  usuario  Usuario              @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
-  eventos  EventoMovimentacao[]
+  usuario      Usuario              @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  eventos      EventoMovimentacao[]
+  conferencias Conferencia[]
 
   @@map("dispositivos")
 }
@@ -200,6 +202,7 @@ model Item {
   criadoPorUsuario Usuario?              @relation("ItemCriadoPor", fields: [criadoPor], references: [id])
   eventos          EventoMovimentacao[]
   fotos            Foto[]
+  conferencias     Conferencia[]
 
   @@map("itens")
   @@index([departamentoId])
@@ -264,11 +267,67 @@ model Foto {
   url       String   @db.VarChar(500)
   criadoEm  DateTime @default(now()) @map("criado_em")
 
-  item    Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  usuario Usuario? @relation(fields: [usuarioId], references: [id])
+  // Fase 2 do app mobile (ver docs/construcao_app_mobile.md §4.4/§7):
+  // vincula uma foto de tipo "confirmacao" à conferência específica
+  // em que ela foi tirada como evidência — uma foto solta (enviada
+  // fora de uma conferência) continua válida com conferenciaId nulo.
+  conferenciaId BigInt? @map("conferencia_id")
+
+  item        Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  usuario     Usuario?     @relation(fields: [usuarioId], references: [id])
+  conferencia Conferencia? @relation(fields: [conferenciaId], references: [id], onDelete: SetNull)
 
   @@map("fotos")
   @@index([itemId, tipo])
+  @@index([conferenciaId])
+}
+
+// Resultado observado pelo operador ao conferir um item presencialmente
+// (ver docs/construcao_app_mobile.md §4.4) — distinto de "situação"
+// (bom/ruim, estado de conservação do bem): aqui é "o que aconteceu
+// na conferência em si".
+enum ResultadoConferencia {
+  encontrado
+  divergente
+  ausente
+  nao_acessivel
+}
+
+// Conferência é seu PRÓPRIO tipo de evento, separado de
+// EventoMovimentacao — registra "o operador viu/não viu esse item,
+// nesse estado, com essa evidência fotográfica", sem necessariamente
+// alterar o cadastro do item (ver §4.4: "isso permite medir uma
+// campanha de inventário sem transformar toda conferência em uma
+// edição cadastral"). Por ser um FATO OBSERVADO, não participa do
+// controle de conflito por baseVersion (ver §6.4) — continua válida
+// mesmo que o cadastro do item tenha mudado nesse meio tempo.
+model Conferencia {
+  id            BigInt   @id @default(autoincrement())
+  itemId        BigInt   @map("item_id")
+  usuarioId     BigInt   @map("usuario_id")
+  dispositivoId BigInt?  @map("dispositivo_id")
+
+  resultado            ResultadoConferencia
+  situacaoObservada     String? @map("situacao_observada") @db.VarChar(30)
+  localizacaoObservada  String? @map("localizacao_observada") @db.VarChar(255)
+  observacao            String? @db.VarChar(255)
+
+  // Mesmo operationId do mobile (ver OperacaoMobile) — garante que a
+  // conferência em si também não duplica num reenvio, mesma lógica do
+  // uuidEvento em EventoMovimentacao.
+  uuidOperacao String @unique @map("uuid_operacao") @db.Char(36)
+
+  timestampEvento       DateTime @map("timestamp_evento")
+  timestampSincronizado DateTime @default(now()) @map("timestamp_sincronizado")
+
+  item        Item         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  usuario     Usuario      @relation(fields: [usuarioId], references: [id])
+  dispositivo Dispositivo? @relation(fields: [dispositivoId], references: [id])
+  fotos       Foto[]
+
+  @@map("conferencias")
+  @@index([itemId, timestampEvento])
+  @@index([usuarioId])
 }
 
 // Tombstone de item excluído (ver docs/construcao_app_mobile.md

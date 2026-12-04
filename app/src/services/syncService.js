@@ -27,7 +27,39 @@ import {
     setConfig,
     getCursorSincronizacao,
     salvarCursorSincronizacao,
+    listarFotosPendentesNaoEnviadas,
+    listarFotosPendentesPorOperacao,
+    marcarFotoEnviada,
+    marcarFotoComErro,
+    removerFotosPendentesDaOperacao,
 } from '../database/queries';
+
+// Upload das fotos capturadas offline (ver docs/construcao_app_mobile.md
+// §7) — roda ANTES do push de operações: uma operação CONFERENCIA só
+// pode ser enviada depois que toda foto vinculada a ela já tiver um
+// fotoId do servidor (ver enviarOperacoesPendentes abaixo). Cada foto
+// é tentada de forma independente — a falha de uma não trava as
+// outras nem a sincronização como um todo.
+export async function enviarFotosPendentes() {
+    const pendentes = await listarFotosPendentesNaoEnviadas();
+    let enviadas = 0;
+    let falharam = 0;
+
+    for (const foto of pendentes) {
+        try {
+            const resposta = await api.enviarFoto(foto.item_id, { uri: foto.local_uri }, 'confirmacao');
+            await marcarFotoEnviada(foto.id, resposta.id);
+            enviadas += 1;
+        } catch (err) {
+            // Fica marcada ERRO mas continua na fila — tentada de novo na
+            // próxima sincronização (ver FilaScreen.js).
+            await marcarFotoComErro(foto.id, err.message);
+            falharam += 1;
+        }
+    }
+
+    return { enviadas, falharam };
+}
 
 // Primeira carga (sem cursor ainda) — ver docs/construcao_app_mobile.md
 // §6.1. Substitui o antigo atualizarCacheReferencia() baseado em
@@ -86,9 +118,39 @@ export async function puxarIncremental() {
 // lado do servidor (operationId), então reenviar em caso de falha de
 // rede no meio do caminho é seguro.
 export async function enviarOperacoesPendentes() {
-    const pendentes = await listarOperacoesPendentes();
-    if (pendentes.length === 0) return { aplicadas: 0, conflitos: 0, rejeitadas: 0 };
+    await enviarFotosPendentes();
 
+    const todasPendentes = await listarOperacoesPendentes();
+    if (todasPendentes.length === 0) return { aplicadas: 0, conflitos: 0, rejeitadas: 0, aguardandoFoto: 0 };
+
+    // Operação CONFERENCIA só viaja com fotoIds (nunca a foto em si —
+    // ver §7) e só depois que TODAS as fotos vinculadas a ela já têm
+    // fotoId do servidor (ver enviarFotosPendentes acima). Uma
+    // conferência cuja foto ainda não subiu (sem conexão boa o
+    // bastante, por exemplo) simplesmente fica de fora deste lote —
+    // não é erro, só espera o próximo ciclo.
+    const prontasParaEnvio = [];
+    let aguardandoFoto = 0;
+    for (const op of todasPendentes) {
+        if (op.tipo !== 'CONFERENCIA') {
+            prontasParaEnvio.push({ ...op, payloadFinal: op.payload });
+            continue;
+        }
+        const fotos = await listarFotosPendentesPorOperacao(op.operation_id);
+        const todasEnviadas = fotos.length > 0 && fotos.every((f) => f.status === 'ENVIADO');
+        if (!todasEnviadas) {
+            aguardandoFoto += 1;
+            continue;
+        }
+        prontasParaEnvio.push({
+            ...op,
+            payloadFinal: { ...op.payload, fotoIds: fotos.map((f) => f.foto_servidor_id) },
+        });
+    }
+
+    if (prontasParaEnvio.length === 0) return { aplicadas: 0, conflitos: 0, rejeitadas: 0, aguardandoFoto };
+
+    const pendentes = prontasParaEnvio;
     const deviceId = await getOrCreateDeviceId();
 
     const payload = pendentes.map((op) => ({
@@ -96,7 +158,7 @@ export async function enviarOperacoesPendentes() {
         tipo: op.tipo,
         itemId: op.item_id,
         baseVersion: op.base_version,
-        payload: op.payload,
+        payload: op.payloadFinal,
     }));
 
     const { resultados } = await api.enviarOperacoes(deviceId, payload);
@@ -116,6 +178,13 @@ export async function enviarOperacoesPendentes() {
                     localizacaoNova: operacaoOriginal.payload.localizacaoNova,
                     serverVersion: resultado.serverVersion,
                 });
+            }
+            if (operacaoOriginal?.tipo === 'CONFERENCIA') {
+                // As fotos já estão permanentemente vinculadas no
+                // servidor (ver aplicarConferencia no backend) — a linha
+                // local de fotos_pendentes só existia pra rastrear o
+                // upload, não precisa mais existir.
+                await removerFotosPendentesDaOperacao(resultado.operationId);
             }
             await removerOperacao(resultado.operationId);
             aplicadas += 1;
@@ -142,7 +211,7 @@ export async function enviarOperacoesPendentes() {
         }
     }
 
-    return { aplicadas, conflitos, rejeitadas };
+    return { aplicadas, conflitos, rejeitadas, aguardandoFoto };
 }
 
 // Sincronização completa: primeiro envia o que está pendente (para
