@@ -6,7 +6,8 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "build:apk": "eas build --platform android --profile preview"
+    "build:apk": "eas build --platform android --profile preview",
+    "test:fila-offline": "node scripts/teste-restauracao-fila.js"
   },
   "dependencies": {
     "@expo/vector-icons": "^14.0.0",
