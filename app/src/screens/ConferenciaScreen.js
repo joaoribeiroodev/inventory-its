@@ -26,6 +26,7 @@ import { enviarOperacoesPendentes } from '../services/syncService';
 import Botao from '../components/Botao';
 import Cartao from '../components/Cartao';
 import Campo from '../components/Campo';
+import SeletorQuantidade from '../components/SeletorQuantidade';
 import { colors, spacing, typography } from '../theme';
 
 const RESULTADOS = [
@@ -68,7 +69,11 @@ export default function ConferenciaScreen({ route, navigation }) {
     const [situacaoObservada, setSituacaoObservada] = useState(null);
     const [localizacaoObservada, setLocalizacaoObservada] = useState('');
     const [observacao, setObservacao] = useState('');
-    const [quantidadeObservada, setQuantidadeObservada] = useState(quantidadeItem > 1 ? String(quantidadeItem) : '');
+    // Achado do usuário 08/12/2026: campo de texto livre virou seletor
+    // com +/- (ver SeletorQuantidade) — por padrão parte do que está
+    // cadastrado, em vez de começar vazio, já que a maioria das
+    // conferências confirma a quantidade cadastrada sem mudar nada.
+    const [quantidadeObservada, setQuantidadeObservada] = useState(quantidadeItem > 1 ? quantidadeItem : null);
     const [capturando, setCapturando] = useState(false);
     const [salvando, setSalvando] = useState(false);
 
@@ -125,7 +130,7 @@ export default function ConferenciaScreen({ route, navigation }) {
                     // Item.quantidade/Conferencia.quantidadeObservada no
                     // schema do backend) — informativo, não decide
                     // sozinho o "resultado" escolhido acima.
-                    quantidadeObservada: quantidadeObservada.trim() !== '' ? Number.parseInt(quantidadeObservada, 10) : undefined,
+                    quantidadeObservada: quantidadeItem > 1 ? quantidadeObservada : undefined,
                     // Fase 3 (doc §10): quando a conferência vem da fila
                     // de uma campanha (ver CampanhaScreen.js), vincula a
                     // conferência a ela — o servidor atualiza o
@@ -202,12 +207,11 @@ export default function ConferenciaScreen({ route, navigation }) {
                 </View>
 
                 {quantidadeItem > 1 && (
-                    <Campo
-                        label={`Quantidade observada (opcional — cadastrado: ${quantidadeItem})`}
-                        placeholder={String(quantidadeItem)}
-                        value={quantidadeObservada}
-                        onChangeText={setQuantidadeObservada}
-                        keyboardType="numeric"
+                    <SeletorQuantidade
+                        label={`Quantidade observada (cadastrado: ${quantidadeItem})`}
+                        valor={quantidadeObservada}
+                        onAlterar={setQuantidadeObservada}
+                        min={0}
                     />
                 )}
                 <Campo

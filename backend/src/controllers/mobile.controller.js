@@ -15,7 +15,7 @@ const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
-const { temVisaoGlobal, filtroDepartamento, podeOperarDepartamento, departamentosDoUsuario } = require('../utils/escopoAcesso');
+const { temVisaoGlobal, filtroDepartamento, filtroTerminal, podeOperarDepartamento, podeOperarTerminal, departamentosDoUsuario } = require('../utils/escopoAcesso');
 const { SITUACOES_VALIDAS, TERMINAIS_VALIDOS, comFotosAssinadas } = require('./itens.controller');
 const { TIPOS_ACEITOS, LIMITE_TAMANHO_FOTO_BYTES } = require('../utils/uploadFotos');
 const { recomputarCacheItem } = require('./eventos.controller');
@@ -83,6 +83,15 @@ async function montarPagina(usuario, cursorBruto, limiteBruto) {
     const itens = await prisma.item.findMany({
         where: {
             ...filtroDepartamento(usuario),
+            // Achado do usuário 08/12/2026: operador só deve enxergar
+            // (e, mais abaixo, só pode cadastrar/conferir) item do seu
+            // próprio terminal — sem isso, o app mostrava item de
+            // qualquer terminal do mesmo departamento, mesmo que a
+            // tentativa de conferir desse 403 depois (ver
+            // aplicarConferencia()). itens_removidos não tem coluna de
+            // terminal (ver schema.sql), então esse filtro só se aplica
+            // aqui, nunca na consulta de tombstones abaixo.
+            ...filtroTerminal(usuario),
             OR: [
                 { atualizadoEm: { gt: new Date(cursor.it) } },
                 { atualizadoEm: new Date(cursor.it), id: { gt: BigInt(cursor.iid) } },
@@ -138,6 +147,10 @@ const bootstrap = asyncHandler(async (req, res) => {
             id: req.usuario.id,
             nome: req.usuario.nome,
             papel: req.usuario.papel,
+            // Já vinha no login (auth.controller.js) mas faltava aqui —
+            // o app usa isso pra travar/preencher o campo terminal na
+            // tela de cadastro de item (ver ItemFormScreen.js).
+            terminal: req.usuario.terminal,
             departamentoIds: req.usuario.departamentoIds,
         },
         departamentos,
@@ -313,6 +326,13 @@ async function aplicarConferencia({ usuario, dispositivo, operacao }) {
     }
     if (!podeOperarDepartamento(usuario, item.departamentoId)) {
         return { operationId, status: 'rejected', motivo: 'sem acesso ao departamento do item' };
+    }
+    // Achado do usuário 08/12/2026: além do departamento, operador(a)
+    // só pode conferir item do seu próprio terminal atribuído (ver
+    // escopoAcesso.js#podeOperarTerminal) — demais papéis não são
+    // restritos por terminal.
+    if (!podeOperarTerminal(usuario, item.terminal)) {
+        return { operationId, status: 'rejected', motivo: 'sem acesso ao terminal do item' };
     }
 
     // Fase 3 (doc §10): conferência feita dentro de uma campanha de

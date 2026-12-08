@@ -46,11 +46,18 @@ export async function getToken() {
 export async function getUsuarioAtual() {
     const nome = await getConfig('usuario_nome');
     const papel = await getConfig('usuario_papel');
+    // Achado do usuário 08/12/2026: faltava persistir o terminal do
+    // usuário — a tela de cadastro de item (ItemFormScreen.js) precisa
+    // disso pra travar/preencher o campo terminal quando o papel é
+    // "operador" (ver backend/src/utils/escopoAcesso.js#podeOperarTerminal,
+    // que já trava isso no servidor; aqui é só reflexo na UI).
+    const terminal = await getConfig('usuario_terminal');
     const departamentosJson = await getConfig('usuario_departamentos');
     if (!nome) return null;
     return {
         nome,
         papel,
+        terminal: terminal || null,
         // ids dos departamentos que o usuário enxerga (vazio = visão
         // global — ver backend/src/utils/escopoAcesso.js#temVisaoGlobal)
         departamentos: departamentosJson ? JSON.parse(departamentosJson) : [],
@@ -62,6 +69,7 @@ export async function salvarSessao({ token, usuario }) {
     await setConfig('usuario_id', String(usuario.id));
     await setConfig('usuario_nome', usuario.nome);
     await setConfig('usuario_papel', usuario.papel);
+    await setConfig('usuario_terminal', usuario.terminal ?? '');
     await setConfig('usuario_departamentos', JSON.stringify(usuario.departamentos ?? []));
 }
 
@@ -78,7 +86,7 @@ export async function limparSessao() {
     const db = await getDb();
     await db.execAsync('DELETE FROM operacoes; DELETE FROM fotos_pendentes; DELETE FROM sync_state;');
     await db.runAsync(
-        "DELETE FROM config WHERE chave IN ('usuario_id', 'usuario_nome', 'usuario_papel', 'usuario_departamentos')"
+        "DELETE FROM config WHERE chave IN ('usuario_id', 'usuario_nome', 'usuario_papel', 'usuario_terminal', 'usuario_departamentos')"
     );
 }
 

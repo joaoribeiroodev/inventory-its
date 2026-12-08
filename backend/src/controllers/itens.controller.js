@@ -4,7 +4,7 @@ const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
-const { filtroDepartamento, podeOperarDepartamento } = require('../utils/escopoAcesso');
+const { filtroDepartamento, podeOperarDepartamento, restritoPorTerminal } = require('../utils/escopoAcesso');
 const { ROTULOS_TERMINAL } = require('../utils/terminal');
 const { assinarUrlFoto } = require('../utils/assinaturaFoto');
 
@@ -274,7 +274,11 @@ const criar = asyncHandler(async (req, res) => {
     if (situacaoInicial && !SITUACOES_VALIDAS.includes(situacaoInicial)) {
         return res.status(400).json({ erro: 'Situação inválida' });
     }
-    if (terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
+    // Pra quem é restrito por terminal (operador — ver
+    // escopoAcesso.js), o terminal do item é travado no terminal do
+    // próprio usuário mais abaixo; não faz sentido validar aqui um
+    // valor que vai ser ignorado.
+    if (!restritoPorTerminal(req.usuario) && terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
         return res.status(400).json({ erro: 'Terminal inválido' });
     }
     // Quantidade agregada (achado do usuário 04/12/2026: N unidades
@@ -295,13 +299,22 @@ const criar = asyncHandler(async (req, res) => {
         return res.status(400).json({ erro: 'Departamento informado não existe' });
     }
 
+    // Achado do usuário 08/12/2026: operador só pode cadastrar item no
+    // seu próprio terminal — em vez de confiar no valor que o cliente
+    // manda (fácil de adulterar), o terminal do item nasce travado no
+    // terminal atual do usuário (revalidado do banco a cada request,
+    // ver middlewares/auth.js), ignorando qualquer coisa enviada no
+    // corpo da requisição. Os demais papéis continuam livres pra
+    // informar (ou não) um terminal qualquer.
+    const terminalFinal = restritoPorTerminal(req.usuario) ? req.usuario.terminal : terminal || null;
+
     const item = await prisma.item.create({
         data: {
             descricao,
             categoria: categoria ?? null,
             observacoes: observacoes ?? null,
             departamentoId: departamentoIdValido,
-            terminal: terminal || null,
+            terminal: terminalFinal,
             localizacaoFisica: localizacaoFisica?.trim() || null,
             situacaoAtual: situacaoInicial ?? 'bom',
             quantidade: quantidadeValida,

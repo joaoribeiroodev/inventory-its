@@ -25,6 +25,7 @@ async function buscarEstadoAtual(usuarioId) {
         select: {
             ativo: true,
             papel: true,
+            terminal: true,
             departamentos: { select: { departamentoId: true } },
         },
     });
@@ -33,6 +34,12 @@ async function buscarEstadoAtual(usuarioId) {
         ? {
               ativo: usuario.ativo,
               papel: usuario.papel,
+              // Igual papel/departamentoIds acima: revalidado do banco a
+              // cada request (ver achado de auditoria 04/12/2026 nesse
+              // mesmo arquivo), não de uma claim antiga do token — usado
+              // pela restrição de terminal do operador (ver
+              // utils/escopoAcesso.js#podeOperarTerminal).
+              terminal: usuario.terminal,
               departamentoIds: usuario.departamentos.map((d) => d.departamentoId.toString()),
           }
         : null;
@@ -75,6 +82,7 @@ async function autenticar(req, res, next) {
             // não em até 30 dias.
             papel: estadoAtual.papel,
             nome: payload.nome,
+            terminal: estadoAtual.terminal,
             departamentoIds: estadoAtual.departamentoIds,
         };
         next();

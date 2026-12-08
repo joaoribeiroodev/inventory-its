@@ -27,10 +27,12 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { api } from '../services/api';
 import { listarDepartamentosLocais, upsertDepartamentos } from '../database/queries';
 import { useToast } from '../contexts/ToastContext';
+import { useAuth } from '../contexts/AuthContext';
 import Campo from '../components/Campo';
 import Botao from '../components/Botao';
 import Cartao from '../components/Cartao';
 import SeletorBusca from '../components/SeletorBusca';
+import SeletorQuantidade from '../components/SeletorQuantidade';
 import { colors, spacing, typography } from '../theme';
 
 // Mesma compressão usada em ConferenciaScreen.js (ver lá o porquê:
@@ -57,6 +59,14 @@ const ROTULOS_TERMINAL = {
 
 export default function ItemFormScreen({ navigation }) {
     const toast = useToast();
+    const { usuario } = useAuth();
+    // Achado do usuário 08/12/2026: operador só pode cadastrar item no
+    // seu próprio terminal (travado também no servidor — ver
+    // backend/src/utils/escopoAcesso.js#podeOperarTerminal — isso aqui
+    // é só reflexo na UI, pra não deixar escolher um terminal que o
+    // servidor vai ignorar/rejeitar). Os demais papéis continuam
+    // escolhendo livremente.
+    const terminalTravado = usuario?.papel === 'operador';
 
     const [descricao, setDescricao] = useState('');
     const [categoria, setCategoria] = useState('');
@@ -64,9 +74,9 @@ export default function ItemFormScreen({ navigation }) {
     const [localizacaoFisica, setLocalizacaoFisica] = useState('');
     const [departamentos, setDepartamentos] = useState([]);
     const [departamentoId, setDepartamentoId] = useState(null);
-    const [terminal, setTerminal] = useState(null);
+    const [terminal, setTerminal] = useState(terminalTravado ? usuario.terminal : null);
     const [situacaoInicial, setSituacaoInicial] = useState('bom');
-    const [quantidade, setQuantidade] = useState('1');
+    const [quantidade, setQuantidade] = useState(1);
     const [foto, setFoto] = useState(null); // { uri } — foto de cadastro, opcional
     const [capturando, setCapturando] = useState(false);
     const [salvando, setSalvando] = useState(false);
@@ -125,7 +135,7 @@ export default function ItemFormScreen({ navigation }) {
                 terminal,
                 localizacaoFisica: localizacaoFisica.trim() || null,
                 situacaoInicial,
-                quantidade: Number.parseInt(quantidade, 10) || 1,
+                quantidade,
             });
 
             // A foto é só anexada DEPOIS do item existir no servidor
@@ -197,23 +207,23 @@ export default function ItemFormScreen({ navigation }) {
                     opcaoVazia={null}
                 />
 
-                <Text style={styles.label}>Terminal (opcional)</Text>
-                <View style={styles.pickerBorda}>
-                    <Picker selectedValue={terminal} onValueChange={setTerminal}>
-                        <Picker.Item label="Sem terminal definido" value={null} />
-                        {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
-                            <Picker.Item key={valor} label={rotulo} value={valor} />
-                        ))}
-                    </Picker>
-                </View>
+                <Text style={styles.label}>Terminal {terminalTravado ? '' : '(opcional)'}</Text>
+                {terminalTravado ? (
+                    <View style={[styles.pickerBorda, styles.terminalFixo]}>
+                        <Text style={styles.terminalFixoTexto}>{ROTULOS_TERMINAL[terminal] ?? 'Sem terminal definido'}</Text>
+                    </View>
+                ) : (
+                    <View style={styles.pickerBorda}>
+                        <Picker selectedValue={terminal} onValueChange={setTerminal}>
+                            <Picker.Item label="Sem terminal definido" value={null} />
+                            {Object.entries(ROTULOS_TERMINAL).map(([valor, rotulo]) => (
+                                <Picker.Item key={valor} label={rotulo} value={valor} />
+                            ))}
+                        </Picker>
+                    </View>
+                )}
 
-                <Campo
-                    label="Quantidade"
-                    placeholder="1"
-                    value={quantidade}
-                    onChangeText={setQuantidade}
-                    keyboardType="numeric"
-                />
+                <SeletorQuantidade label="Quantidade" valor={quantidade} onAlterar={setQuantidade} min={1} />
                 <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: -spacing.xs, marginBottom: spacing.sm }}>
                     Várias unidades idênticas (ex: 20 cadeiras iguais)? Cadastre um único item com essa
                     quantidade em vez de repetir o cadastro.
@@ -250,5 +260,13 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         backgroundColor: colors.surface,
         marginBottom: spacing.xs,
+    },
+    terminalFixo: {
+        paddingVertical: 14,
+        paddingHorizontal: spacing.md,
+    },
+    terminalFixoTexto: {
+        fontSize: 15,
+        color: colors.text,
     },
 });

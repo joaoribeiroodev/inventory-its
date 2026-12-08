@@ -64,10 +64,46 @@ function filtroDepartamento(usuario, campo = 'departamentoId') {
     return { [campo]: { in: ids.map((id) => BigInt(id)) } };
 }
 
+// Achado do usuário 08/12/2026: além do departamento, operador(a) só
+// deve conseguir cadastrar/conferir item do seu PRÓPRIO terminal
+// atribuído (usuario.terminal — um valor só por usuário, ver
+// schema.prisma). Os demais papéis (gerência/supervisor/encarregado/
+// admin) seguem sem essa restrição extra: já fazem gestão
+// cross-terminal dentro do(s) seu(s) departamento(s) normalmente.
+const PAPEIS_RESTRITOS_POR_TERMINAL = ['operador'];
+
+function restritoPorTerminal(usuario) {
+    return PAPEIS_RESTRITOS_POR_TERMINAL.includes(usuario?.papel);
+}
+
+// Confere se o usuário pode operar o terminal informado. Quem não é
+// restrito por terminal sempre pode (departamento já basta); quem é
+// restrito só pode no seu próprio terminal — usuario.terminal vem
+// revalidado do banco a cada request (ver middlewares/auth.js), não
+// de uma claim antiga do token, pelo mesmo motivo já documentado lá
+// pra papel/departamentoIds.
+function podeOperarTerminal(usuario, terminal) {
+    if (!restritoPorTerminal(usuario)) return true;
+    return Boolean(terminal) && terminal === usuario?.terminal;
+}
+
+// Cláusula "where" do Prisma pra filtrar por terminal conforme o
+// escopo do usuário — mesma ideia de filtroDepartamento() acima, só
+// que pra terminal. Quem não é restrito por terminal recebe {} (sem
+// filtro extra); operador recebe { terminal: <o seu> }, mesmo campo
+// "terminal" que já existe em Item.
+function filtroTerminal(usuario, campo = 'terminal') {
+    if (!restritoPorTerminal(usuario)) return {};
+    return { [campo]: usuario?.terminal };
+}
+
 module.exports = {
     temVisaoGlobal,
     eAdmin,
     departamentosDoUsuario,
     podeOperarDepartamento,
     filtroDepartamento,
+    restritoPorTerminal,
+    podeOperarTerminal,
+    filtroTerminal,
 };
