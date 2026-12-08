@@ -28,7 +28,27 @@ let dbInstance = null;
 export async function getDb() {
     if (dbInstance) return dbInstance;
 
-    dbInstance = await SQLite.openDatabaseAsync('inventory-its.db');
+    // Achado 07/12/2026: se a abertura/migração abaixo falhar na
+    // primeira chamada, "dbInstance" não pode ficar setado com um
+    // banco possivelmente a meio de migrar — senão toda chamada
+    // seguinte devolveria esse mesmo banco quebrado sem nunca tentar
+    // de novo (e sem reaplicar o CREATE TABLE/ALTER TABLE que faltou
+    // rodar). Guardamos a instância só no final, depois de tudo dar
+    // certo; em caso de erro, limpamos a variável de módulo pra uma
+    // próxima chamada tentar do zero.
+    let db;
+    try {
+        db = await abrirEMigrarBanco();
+    } catch (err) {
+        dbInstance = null;
+        throw err;
+    }
+    dbInstance = db;
+    return dbInstance;
+}
+
+async function abrirEMigrarBanco() {
+    const dbInstance = await SQLite.openDatabaseAsync('inventory-its.db');
 
     // Schema anterior (pré-reformulação) girava em torno de
     // setor/etiqueta/código de patrimônio, removidos por completo do
@@ -170,3 +190,4 @@ export async function getDb() {
 
     return dbInstance;
 }
+

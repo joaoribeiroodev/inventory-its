@@ -15,9 +15,23 @@ export function AuthProvider({ children }) {
 
     useEffect(() => {
         (async () => {
-            const salvo = await getUsuarioAtual();
-            setUsuario(salvo);
-            setCarregando(false);
+            try {
+                const salvo = await getUsuarioAtual();
+                setUsuario(salvo);
+            } catch (err) {
+                // Achado 07/12/2026: sem esse try/catch, qualquer falha
+                // ao ler o SQLite local no boot (ex: banco corrompido,
+                // erro de migração) deixava "carregando" true pra
+                // sempre — a tela de login nunca aparecia (spinner
+                // infinito / tela em branco, sem nenhum erro visível
+                // numa build de produção, onde promise rejection não
+                // vira red screen). Loga e segue como deslogado em vez
+                // de travar o app inteiro.
+                console.warn('[AuthContext] falha ao carregar sessão salva — seguindo deslogado', err);
+                setUsuario(null);
+            } finally {
+                setCarregando(false);
+            }
         })();
     }, []);
 
