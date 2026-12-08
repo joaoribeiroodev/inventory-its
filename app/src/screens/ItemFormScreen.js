@@ -7,12 +7,23 @@
 // de patrimônio" saiu por completo (bipagem removida — ver schema do
 // backend), "setor" virou "departamento" (obrigatório, é quem
 // controla o acesso ao item) + terminal/localização física
-// estruturados. Foto de cadastro obrigatória (ver §7) é Fase 2 — a
-// tela aqui já deixa o item pronto pra receber a primeira foto assim
-// que essa tela existir.
+// estruturados.
+//
+// Achado 08/12/2026: o painel web já tinha foto de cadastro desde
+// 03/12 (ver proposta-reformulacao, §6.2 — "opcional, atualizável a
+// qualquer momento", NÃO obrigatória, ao contrário do que o
+// comentário antigo deste arquivo dizia), mas essa tela do app nunca
+// recebeu o campo correspondente. Como o item só existe depois que
+// POST /itens responde (essa tela já é online-only, ver §5.3 acima),
+// a foto é enviada via upload direto (api.enviarFoto, tipo
+// "cadastro") logo após a criação ter sucesso — não entra na fila
+// offline de fotos, que é só para fotos de CONFERENCIA (ver
+// ConferenciaScreen.js).
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { Picker } from '@react-native-picker/picker';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { api } from '../services/api';
 import { listarDepartamentosLocais, upsertDepartamentos } from '../database/queries';
 import { useToast } from '../contexts/ToastContext';
@@ -21,6 +32,18 @@ import Botao from '../components/Botao';
 import Cartao from '../components/Cartao';
 import SeletorBusca from '../components/SeletorBusca';
 import { colors, spacing, typography } from '../theme';
+
+// Mesma compressão usada em ConferenciaScreen.js (ver lá o porquê:
+// reduz pro tamanho que basta pra referência visual, sem carregar o
+// upload com a resolução cheia da câmera).
+async function comprimirFoto(uriOriginal) {
+    const resultado = await ImageManipulator.manipulateAsync(
+        uriOriginal,
+        [{ resize: { width: 1280 } }],
+        { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
+    );
+    return resultado.uri;
+}
 
 // Mesmo enum Terminal do backend (ver backend/src/utils/terminal.js) —
 // duplicado aqui por simplicidade nesta Fase 1; uma versão futura pode
@@ -44,7 +67,30 @@ export default function ItemFormScreen({ navigation }) {
     const [terminal, setTerminal] = useState(null);
     const [situacaoInicial, setSituacaoInicial] = useState('bom');
     const [quantidade, setQuantidade] = useState('1');
+    const [foto, setFoto] = useState(null); // { uri } — foto de cadastro, opcional
+    const [capturando, setCapturando] = useState(false);
     const [salvando, setSalvando] = useState(false);
+
+    async function tirarFoto() {
+        const permissao = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permissao.granted) {
+            toast.erro('Permissão da câmera negada.');
+            return;
+        }
+
+        setCapturando(true);
+        try {
+            const resultadoCaptura = await ImagePicker.launchCameraAsync({ quality: 0.8 });
+            if (resultadoCaptura.canceled) return;
+
+            const uriComprimida = await comprimirFoto(resultadoCaptura.assets[0].uri);
+            setFoto({ uri: uriComprimida });
+        } catch (err) {
+            toast.erro(`Não foi possível capturar a foto: ${err.message}`);
+        } finally {
+            setCapturando(false);
+        }
+    }
 
     useEffect(() => {
         listarDepartamentosLocais().then(setDepartamentos);
@@ -71,7 +117,7 @@ export default function ItemFormScreen({ navigation }) {
 
         setSalvando(true);
         try {
-            await api.criarItem({
+            const item = await api.criarItem({
                 descricao: descricao.trim(),
                 categoria: categoria.trim() || null,
                 observacoes: observacoes.trim() || null,
@@ -81,6 +127,22 @@ export default function ItemFormScreen({ navigation }) {
                 situacaoInicial,
                 quantidade: Number.parseInt(quantidade, 10) || 1,
             });
+
+            // A foto é só anexada DEPOIS do item existir no servidor
+            // (precisa do id pra POST /itens/:id/fotos). Se esse upload
+            // falhar, o item já foi criado com sucesso — não desfazemos
+            // o cadastro por causa disso, só avisamos que a foto
+            // precisa ser adicionada depois (ver ItemDetalheScreen.js).
+            if (foto) {
+                try {
+                    await api.enviarFoto(item.id, { uri: foto.uri, nome: 'cadastro.jpg', tipoMime: 'image/jpeg' }, 'cadastro');
+                } catch (errFoto) {
+                    toast.erro(`Item criado, mas a foto não pôde ser enviada: ${errFoto.message}`);
+                    navigation.goBack();
+                    return;
+                }
+            }
+
             toast.sucesso('Item cadastrado com sucesso.');
             navigation.goBack();
         } catch (err) {
@@ -109,6 +171,21 @@ export default function ItemFormScreen({ navigation }) {
                     multiline
                     numberOfLines={3}
                     style={{ minHeight: 80, textAlignVertical: 'top' }}
+                />
+
+                <Text style={styles.label}>Foto do item (opcional)</Text>
+                {foto && (
+                    <TouchableOpacity onLongPress={() => setFoto(null)}>
+                        <Image source={{ uri: foto.uri }} style={styles.miniatura} />
+                    </TouchableOpacity>
+                )}
+                {foto && <Text style={styles.dica}>Toque e segure na foto pra removê-la.</Text>}
+                <Botao
+                    titulo={foto ? 'Tirar outra foto' : 'Tirar foto'}
+                    variante="secondary"
+                    onPress={tirarFoto}
+                    carregando={capturando}
+                    style={{ marginBottom: spacing.md }}
                 />
 
                 <Text style={styles.label}>Departamento</Text>
@@ -159,6 +236,13 @@ export default function ItemFormScreen({ navigation }) {
 const styles = StyleSheet.create({
     container: { padding: spacing.lg },
     label: { ...typography.label, marginBottom: spacing.xs },
+    miniatura: {
+        width: 96,
+        height: 96,
+        borderRadius: 8,
+        marginBottom: spacing.xs,
+    },
+    dica: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.xs },
     pickerBorda: {
         borderWidth: 1,
         borderColor: colors.border,
