@@ -213,6 +213,18 @@ async function aplicarMovimentacao({ usuario, dispositivo, operacao }) {
     if (!podeOperarDepartamento(usuario, item.departamentoId)) {
         return { operationId, status: 'rejected', motivo: 'sem acesso ao departamento do item' };
     }
+    // Achado do usuário 08/12/2026: sem isso, movimentação era uma
+    // segunda porta dos fundos pra restrição de terminal (a primeira,
+    // PUT /itens/:id, já foi fechada em itens.controller.js#atualizar)
+    // — um operador não podia cadastrar nem conferir item de outro
+    // terminal, mas podia agir sobre ele via MOVIMENTACAO, já que só o
+    // departamento era checado aqui. Essa operação não altera o
+    // terminal do item (payload não tem esse campo — ver comentário
+    // da função), só bloqueia agir sobre item fora do terminal do
+    // usuário.
+    if (!podeOperarTerminal(usuario, item.terminal)) {
+        return { operationId, status: 'rejected', motivo: 'sem acesso ao terminal do item' };
+    }
 
     let departamentoNovoIdValido = null;
     if (departamentoNovoId) {

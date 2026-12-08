@@ -4,7 +4,7 @@ const prisma = require('../lib/prisma');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { parseId } = require('../utils/parseId');
 const { registrarEvento } = require('../utils/logger');
-const { filtroDepartamento, podeOperarDepartamento, restritoPorTerminal } = require('../utils/escopoAcesso');
+const { filtroDepartamento, podeOperarDepartamento, restritoPorTerminal, podeOperarTerminal } = require('../utils/escopoAcesso');
 const { ROTULOS_TERMINAL } = require('../utils/terminal');
 const { assinarUrlFoto } = require('../utils/assinaturaFoto');
 
@@ -366,7 +366,9 @@ const atualizar = asyncHandler(async (req, res) => {
     const { descricao, categoria, observacoes, terminal, localizacaoFisica, quantidade } = req.body;
     const itemId = parseId(req.params.id);
 
-    if (terminal !== undefined && terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
+    // Pra quem é restrito por terminal (operador), o valor enviado
+    // aqui é ignorado (ver mais abaixo) — não faz sentido validar.
+    if (!restritoPorTerminal(req.usuario) && terminal !== undefined && terminal && !TERMINAIS_VALIDOS.includes(terminal)) {
         return res.status(400).json({ erro: 'Terminal inválido' });
     }
     let quantidadeValida;
@@ -384,6 +386,19 @@ const atualizar = asyncHandler(async (req, res) => {
     if (!podeOperarDepartamento(req.usuario, atual.departamentoId)) {
         return res.status(403).json({ erro: 'Sem acesso a esse departamento' });
     }
+    // Achado do usuário 08/12/2026: sem isso, PUT /itens/:id era uma
+    // porta dos fundos pra toda a restrição de terminal em criar()/
+    // aplicarConferencia() — um operador não podia CADASTRAR nem
+    // CONFERIR item de outro terminal, mas podia simplesmente EDITAR
+    // um pra reescrever o terminal pro que quisesse (inclusive editar
+    // um item que já nem era do seu terminal, já que só o
+    // departamento era checado acima). Agora exige o mesmo acesso de
+    // terminal que as outras ações, e o valor enviado no corpo nunca é
+    // usado pra esse papel (trava no do próprio usuário, igual criar()).
+    if (!podeOperarTerminal(req.usuario, atual.terminal)) {
+        return res.status(403).json({ erro: 'Sem acesso ao terminal desse item' });
+    }
+    const terminalFinal = restritoPorTerminal(req.usuario) ? req.usuario.terminal : terminal;
 
     const item = await prisma.item.update({
         where: { id: itemId },
@@ -391,7 +406,7 @@ const atualizar = asyncHandler(async (req, res) => {
             ...(descricao !== undefined ? { descricao } : {}),
             ...(categoria !== undefined ? { categoria } : {}),
             ...(observacoes !== undefined ? { observacoes } : {}),
-            ...(terminal !== undefined ? { terminal: terminal || null } : {}),
+            ...(terminalFinal !== undefined ? { terminal: terminalFinal || null } : {}),
             ...(localizacaoFisica !== undefined ? { localizacaoFisica: localizacaoFisica?.trim() || null } : {}),
             ...(quantidade !== undefined ? { quantidade: quantidadeValida } : {}),
             // Fase 1 da reformulação do app mobile — ver comentário no
