@@ -328,6 +328,7 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
     const [nome, setNome] = useState('');
     const [nomeDeUsuario, setNomeDeUsuario] = useState('');
     const [matricula, setMatricula] = useState('');
+    const [email, setEmail] = useState('');
     const [papel, setPapel] = useState('operador');
     const [terminal, setTerminal] = useState('sao_joaquim');
     const [departamentoIds, setDepartamentoIds] = useState([]);
@@ -339,6 +340,7 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
             setNome(usuario.nome);
             setNomeDeUsuario(usuario.usuario ?? '');
             setMatricula(usuario.matricula ?? '');
+            setEmail(usuario.email ?? '');
             setPapel(usuario.papel);
             setTerminal(usuario.terminal ?? 'sao_joaquim');
             setDepartamentoIds((usuario.departamentos ?? []).map((d) => String(d.id)));
@@ -357,7 +359,7 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
 
         setSalvando(true);
         try {
-            await api.atualizarUsuario(usuario.id, { nome, usuario: nomeDeUsuario, matricula, papel, terminal, departamentoIds });
+            await api.atualizarUsuario(usuario.id, { nome, usuario: nomeDeUsuario, matricula, email, papel, terminal, departamentoIds });
             onSalvo();
         } catch (err) {
             setErro(err.message);
@@ -394,8 +396,7 @@ function ModalEditarUsuario({ usuario, departamentos, onFechar, onSalvo }) {
                 </div>
                 <div className="form-group">
                     <label className="form-label">Email</label>
-                    <input className="form-control" value={usuario?.email ?? ''} disabled />
-                    <p className="form-hint">O email não pode ser alterado.</p>
+                    <input className="form-control" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
                 </div>
                 <div className="form-group">
                     <label className="form-label">Terminal</label>

@@ -154,9 +154,18 @@ const criar = asyncHandler(async (req, res) => {
 });
 
 const atualizar = asyncHandler(async (req, res) => {
-    const { nome, usuario: nomeDeUsuario, matricula, papel, terminal, ativo, senha, departamentoIds } = req.body;
+    const { nome, usuario: nomeDeUsuario, matricula, email, papel, terminal, ativo, senha, departamentoIds } = req.body;
     const alvoId = parseId(req.params.id);
 
+    // Achado do usuário 09/12/2026: email virou editável — antes só
+    // dava pra definir na criação, e o painel nem mandava esse campo
+    // pro PUT (o input ficava disabled). Continua obrigatório (é
+    // usado pra entrar no sistema, ver criar() acima), então só
+    // valida formato/vazio quando o campo VEM no corpo — undefined
+    // continua significando "não mexeu nisso".
+    if (email !== undefined && !email?.trim()) {
+        return res.status(400).json({ erro: 'Email não pode ficar vazio' });
+    }
     if (papel !== undefined && !PAPEIS_VALIDOS.includes(papel)) {
         return res.status(400).json({ erro: 'Papel inválido' });
     }
@@ -214,6 +223,7 @@ const atualizar = asyncHandler(async (req, res) => {
         ...(nome !== undefined ? { nome } : {}),
         ...(nomeDeUsuario !== undefined ? { usuario: nomeDeUsuario.trim() || null } : {}),
         ...(matricula !== undefined ? { matricula: matricula?.trim() || null } : {}),
+        ...(email !== undefined ? { email: email.trim() } : {}),
         ...(papel !== undefined ? { papel } : {}),
         ...(terminal !== undefined ? { terminal } : {}),
         ...(ativo !== undefined ? { ativo } : {}),
@@ -247,7 +257,9 @@ const atualizar = asyncHandler(async (req, res) => {
         if (err.code === 'P2002') {
             const mensagem = err.meta?.target?.includes('matricula')
                 ? 'Essa matrícula já está em uso'
-                : 'Esse usuário já está em uso';
+                : err.meta?.target?.includes('email')
+                    ? 'Esse email já está em uso'
+                    : 'Esse usuário já está em uso';
             registrarEvento({
                 nivel: 'erro',
                 origem: req.origemCliente,
@@ -279,6 +291,9 @@ const atualizar = asyncHandler(async (req, res) => {
         const terminalAntes = ROTULOS_TERMINAL[alvoAntes.terminal] ?? (alvoAntes.terminal ?? 'não definido');
         const terminalDepois = ROTULOS_TERMINAL[terminal] ?? terminal;
         mudancas.push(`mudou o terminal de ${terminalAntes} para ${terminalDepois}`);
+    }
+    if (email !== undefined && alvoAntes && email.trim() !== alvoAntes.email) {
+        mudancas.push('alterou o email');
     }
     if (nomeDeUsuario !== undefined && alvoAntes) {
         const novoLogin = nomeDeUsuario.trim() || null;
