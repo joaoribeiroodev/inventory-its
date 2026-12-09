@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, Image, StyleSheet, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { View, Text, Image, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { getServerUrl, setConfig } from '../database/queries';
+import { testarConexao } from '../services/api';
 import Campo from '../components/Campo';
 import Botao from '../components/Botao';
 import { colors, spacing, typography } from '../theme';
@@ -13,6 +15,47 @@ export default function LoginScreen() {
     const [senha, setSenha] = useState('');
     const [erro, setErro] = useState(null);
     const [carregando, setCarregando] = useState(false);
+
+    // Achado do usuário 09/12/2026: o erro de conexão abaixo manda a
+    // pessoa ir em "Configurações" trocar o endereço do servidor, mas
+    // essa tela só existe DEPOIS de logado — quem tem o endereço
+    // errado salvo (ex: aparelho configurado antes da migração pra
+    // Render/Supabase) ficava sem nenhum jeito de corrigir isso pelo
+    // app, só desinstalando ou limpando os dados do app manualmente.
+    // Esse bloco deixa editar o endereço aqui mesmo, sem precisar
+    // estar logado — mesma lógica de teste de conexão usada na tela
+    // de Configurações (testarConexao), só sem o reconectar/sincronizar
+    // completo de lá, que exige sessão.
+    const [mostrarServidor, setMostrarServidor] = useState(false);
+    const [endereco, setEndereco] = useState('');
+    const [testandoServidor, setTestandoServidor] = useState(false);
+
+    async function abrirConfigServidor() {
+        if (!mostrarServidor) {
+            setEndereco(await getServerUrl());
+        }
+        setMostrarServidor(!mostrarServidor);
+    }
+
+    async function handleSalvarServidor() {
+        const novoEndereco = endereco.trim().replace(/\/+$/, '');
+        if (!novoEndereco) {
+            toast.erro('Informe um endereço.');
+            return;
+        }
+        setTestandoServidor(true);
+        try {
+            await testarConexao(novoEndereco);
+            await setConfig('server_url', novoEndereco);
+            toast.sucesso('Endereço salvo — já pode tentar logar de novo.');
+            setErro(null);
+            setMostrarServidor(false);
+        } catch (err) {
+            toast.erro('Não foi possível conectar nesse endereço. Nada foi alterado.');
+        } finally {
+            setTestandoServidor(false);
+        }
+    }
 
     async function handleLogin() {
         setErro(null);
@@ -66,6 +109,30 @@ export default function LoginScreen() {
                     O login exige conexão com o servidor na primeira vez. Depois, o app continua
                     funcionando mesmo sem sinal.
                 </Text>
+
+                <TouchableOpacity onPress={abrirConfigServidor} style={{ marginTop: spacing.md }}>
+                    <Text style={styles.linkServidor}>
+                        {mostrarServidor ? 'Ocultar endereço do servidor' : 'Problema de conexão? Configurar endereço do servidor'}
+                    </Text>
+                </TouchableOpacity>
+
+                {mostrarServidor && (
+                    <View style={styles.form}>
+                        <Campo
+                            label="Endereço do servidor"
+                            placeholder="https://inventory-its.onrender.com"
+                            autoCapitalize="none"
+                            value={endereco}
+                            onChangeText={setEndereco}
+                        />
+                        <Botao
+                            titulo="Testar e salvar"
+                            variante="secondary"
+                            onPress={handleSalvarServidor}
+                            carregando={testandoServidor}
+                        />
+                    </View>
+                )}
             </ScrollView>
         </KeyboardAvoidingView>
     );
@@ -79,4 +146,5 @@ const styles = StyleSheet.create({
     form: { width: '100%' },
     erro: { color: colors.danger, marginBottom: spacing.sm, textAlign: 'center' },
     aviso: { marginTop: spacing.xl, fontSize: 12, color: colors.textMuted, textAlign: 'center' },
+    linkServidor: { fontSize: 13, color: colors.primary, textAlign: 'center', textDecorationLine: 'underline' },
 });
