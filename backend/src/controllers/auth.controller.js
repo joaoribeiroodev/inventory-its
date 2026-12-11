@@ -51,6 +51,12 @@ const login = asyncHandler(async (req, res) => {
     const departamentoIds = usuario.departamentos.map((ud) => ud.departamentoId);
     const token = gerarToken({ ...usuario, departamentos: departamentoIds });
 
+    // Achado do usuário 11/12/2026: "último login" na tela de
+    // usuários do painel. Não precisa bloquear a resposta — dispara e
+    // segue (erro aqui não pode derrubar um login que já foi validado).
+    const agora = new Date();
+    prisma.usuario.update({ where: { id: usuario.id }, data: { ultimoLoginEm: agora } }).catch(() => {});
+
     registrarEvento({
         nivel: 'sucesso',
         origem: req.origemCliente,

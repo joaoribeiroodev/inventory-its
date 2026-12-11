@@ -128,6 +128,11 @@ model Usuario {
   // conta nova.
   terminal     Terminal
   ativo        Boolean  @default(true)
+  // Achado do usuário 11/12/2026: "quero ver quando foi o último
+  // login daquele usuário" na tela de usuários do painel. Gravado em
+  // auth.controller.js#login a cada login bem-sucedido; null pra
+  // quem nunca logou (conta criada mas ainda não usada).
+  ultimoLoginEm DateTime? @map("ultimo_login_em")
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em")
 

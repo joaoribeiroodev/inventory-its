@@ -111,6 +111,7 @@ function ListaDeUsuarios() {
                                 <th>Terminal</th>
                                 <th>Departamento(s)</th>
                                 <th>Status</th>
+                                <th>Último login</th>
                                 <th></th>
                             </tr>
                         </thead>
@@ -127,6 +128,9 @@ function ListaDeUsuarios() {
                                         <span className={`badge ${u.ativo ? 'badge-bom' : 'badge-ruim'}`}>
                                             {u.ativo ? 'Ativo' : 'Inativo'}
                                         </span>
+                                    </td>
+                                    <td data-label="Último login">
+                                        {u.ultimoLoginEm ? new Date(u.ultimoLoginEm).toLocaleString('pt-BR') : <span className="subtitle">Nunca</span>}
                                     </td>
                                     <td>
                                         <div className="table-acoes-linha" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -145,7 +149,7 @@ function ListaDeUsuarios() {
                             ))}
                             {usuarios.length === 0 && (
                                 <tr>
-                                    <td colSpan={8} className="table-empty">Nenhum usuário cadastrado</td>
+                                    <td colSpan={9} className="table-empty">Nenhum usuário cadastrado</td>
                                 </tr>
                             )}
                         </tbody>

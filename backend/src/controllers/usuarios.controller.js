@@ -49,6 +49,7 @@ function paraResposta(usuario) {
         papel: usuario.papel,
         terminal: usuario.terminal,
         ativo: usuario.ativo,
+        ultimoLoginEm: usuario.ultimoLoginEm,
         criadoEm: usuario.criadoEm,
         departamentos: (usuario.departamentos ?? []).map((ud) => ud.departamento ?? ud),
     };
@@ -65,6 +66,7 @@ const listar = asyncHandler(async (req, res) => {
             papel: true,
             terminal: true,
             ativo: true,
+            ultimoLoginEm: true,
             criadoEm: true,
             departamentos: { include: { departamento: true } },
         },
