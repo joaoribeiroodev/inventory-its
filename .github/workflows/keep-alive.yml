@@ -1,0 +1,33 @@
+name: Keep-alive do backend (Render)
+
+# Achado do usuário 11/12/2026: o backend roda no plano Free do
+# Render, que hiberna o serviço depois de ~15min sem receber
+# requisição HTTP alguma — o próximo acesso real (um operador abrindo
+# o app, por exemplo) sofre um "cold start" de dezenas de segundos.
+#
+# Um timer rodando dentro do próprio processo Node não resolve isso:
+# o Render hiberna o container inteiro quando não chega requisição
+# externa, então o timer para junto com o resto. A solução real
+# precisa vir de fora batendo no serviço — então este workflow, que
+# mora aqui no próprio repo (sem precisar criar conta em serviço
+# terceiro), faz isso a cada 10 minutos: menor que o intervalo de
+# hibernação do Render, então o serviço nunca chega a dormir de
+# verdade.
+on:
+    schedule:
+        - cron: '*/10 * * * *'
+    workflow_dispatch: {} # permite rodar manualmente pela aba Actions, se quiser testar
+
+jobs:
+    ping:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Pingar /health do backend
+              run: |
+                  resposta=$(curl -s -o /tmp/resposta.json -w "%{http_code}" --max-time 25 https://inventory-its.onrender.com/health)
+                  echo "HTTP status: $resposta"
+                  cat /tmp/resposta.json
+                  echo
+                  if [ "$resposta" != "200" ]; then
+                    echo "::warning::Backend respondeu HTTP $resposta em vez de 200 — pode estar fora do ar ou em cold start lento"
+                  fi
